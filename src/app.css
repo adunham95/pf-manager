@@ -794,3 +794,22 @@ input[type=color] { width: 36px; height: 32px; border: 1px solid var(--line); bo
 .latesign { text-align: left; margin: 10px 0; }
 .latesign h3 { margin: 0 0 4px; }
 .sdlist li.need { box-shadow: inset 3px 0 0 var(--hot); }
+
+/* My Week */
+.todo { display: grid; gap: 6px; }
+.todoitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.todoitem:hover { background: var(--soft); }
+.todoitem.urgent { border-color: var(--hot); box-shadow: inset 3px 0 0 var(--hot); }
+.todoitem .ticon { font-size: 20px; width: 26px; text-align: center; }
+.todoitem .grow { display: grid; gap: 2px; min-width: 0; }
+.todoitem small { color: var(--muted); font-size: 13px; }
+.todoitem .chev { color: var(--muted); }
+.quicklinks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.quicklinks .chip { padding-left: 10px; }
+.lastgame { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--soft); margin-bottom: 8px; }
+.lastgame .wl { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 20px; color: var(--hot); }
+.lastgame.win .wl { color: var(--win); }
+.newsfeed { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 14px; }
+.newsfeed li { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.newsfeed li:last-child { border-bottom: 0; }
+.rostersum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }

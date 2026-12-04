@@ -20,10 +20,10 @@
     return s as State
   }
   let g = $state<State | null>(load())
-  type Tab = 'team' | 'recruits' | 'portal' | 'program' | 'schedule' | 'postseason' | 'league' | 'history' | 'settings'
-  let tab = $state<Tab>('team')
+  type Tab = 'week' | 'team' | 'recruits' | 'portal' | 'program' | 'schedule' | 'postseason' | 'league' | 'history' | 'settings'
+  let tab = $state<Tab>('week')
   const TABS: { k: Tab; label: string; icon: string }[] = [
-    { k: 'team', label: 'My Team', icon: '🏈' }, { k: 'recruits', label: 'Recruits', icon: '🎯' }, { k: 'portal', label: 'Portal', icon: '🔁' },
+    { k: 'week', label: 'My Week', icon: '🗓' }, { k: 'team', label: 'My Team', icon: '🏈' }, { k: 'recruits', label: 'Recruits', icon: '🎯' }, { k: 'portal', label: 'Portal', icon: '🔁' },
     { k: 'program', label: 'Program', icon: '🏛' }, { k: 'schedule', label: 'Schedule', icon: '📅' }, { k: 'league', label: 'League', icon: '🏆' },
     { k: 'postseason', label: 'Postseason', icon: '🏟' }, { k: 'history', label: 'History', icon: '📜' }, { k: 'settings', label: 'Settings', icon: '⚙' },
   ]
@@ -109,7 +109,7 @@
   function loadSave() {
     const r = G.parseSave(pasteText)
     if (typeof r === 'string') { flash(r); return }
-    g = r; pasteText = ''; tab = 'team'; flash('Save loaded.')
+    g = r; pasteText = ''; tab = 'week'; flash('Save loaded.')
   }
 
   $effect(() => {
@@ -119,7 +119,7 @@
   })
 
   function flash(m: string) { if (!m) return; toast = m; setTimeout(() => { if (toast === m) toast = '' }, 2200) }
-  function start(i: number) { g = G.newGame(i); tab = 'team' }
+  function start(i: number) { g = G.newGame(i); tab = 'week' }
   function reset() {
     if (!confirmReset) { confirmReset = true; setTimeout(() => (confirmReset = false), 3000); return }
     try { localStorage.removeItem(KEY) } catch {}
@@ -292,6 +292,30 @@
     return { rows: shown.map(x => ({ ...x, rank: rows.indexOf(x) + 1 })), more: rows.length - shown.length, scale: Math.max(60, ...rows.map(x => x.pts)) }
   }
   const classPlan = $derived(g ? G.classPlan(g) : null)
+  const hurtStarters = $derived(d ? G.POSITIONS.flatMap(p => d[p].hurt).filter(p => (p.inj ?? 0) > 0) : [])
+  type Todo = { icon: string; title: string; sub: string; tab: Tab; urgent?: boolean }
+  /** What's worth doing before you play the week, most pressing first. */
+  const todos = $derived.by((): Todo[] => {
+    if (!g || !needs || !classPlan) return []
+    const out: Todo[] = []
+    if (recruitingOpen) {
+      const danger = g.recruits.filter(r => r.offered && r.committed === null && !r.out &&
+        ((r.stage === 'open' && r.cuts[0] === g!.week && G.recruitRank(r) > 10) || (r.stage === 'top10' && r.cuts[1] === g!.week && G.recruitRank(r) > 3)))
+      if (danger.length) out.push({ icon: '✂', title: `${danger.length} offer${danger.length > 1 ? 's' : ''} about to be cut`, sub: `${danger.map(r => `${r.pos} ${r.last}`).join(', ')} cut${danger.length > 1 ? '' : 's'} his list after this week and you're not on it yet.`, tab: 'recruits', urgent: true })
+      if (classPlan.warn) out.push({ icon: '⚠', title: 'Your class is short', sub: `Not enough offers at ${classPlan.short.filter(x => x.offers < x.need).map(x => x.pos).join(', ')}, ${classPlan.weeksLeft} week${classPlan.weeksLeft === 1 ? '' : 's'} left.`, tab: 'recruits', urgent: true })
+      if (g.points >= G.COST.contact) out.push({ icon: '🎯', title: `${g.points} recruiting points left`, sub: `${offers}/${G.MAX_OFFERS} offers out · ${needs.commits} committed · they don't carry over.`, tab: 'recruits' })
+    }
+    if (hurtStarters.length) out.push({ icon: '✚', title: `${hurtStarters.length} starter${hurtStarters.length > 1 ? 's' : ''} hurt`, sub: hurtStarters.map(p => `${p.pos} ${p.last} (${p.inj} wk)`).join(', '), tab: 'team' })
+    if (g.phase === 'season' && g.focus.length < G.MAX_FOCUS) out.push({ icon: '💪', title: 'Open training slots', sub: `${G.MAX_FOCUS - g.focus.length} of ${G.MAX_FOCUS} free. Pick players to develop.`, tab: 'team' })
+    if (atRisk) out.push({ icon: '😠', title: `${atRisk} unhappy player${atRisk > 1 ? 's' : ''}`, sub: 'Not getting the snaps they expected. They may enter the portal.', tab: 'portal' })
+    if (portal) out.push({ icon: '🔁', title: 'Transfer portal is open', sub: `${portal.points} points left · ${myEntries.length} of your players in it.`, tab: 'portal', urgent: myEntries.length > 0 })
+    if (g.poach?.length) out.push({ icon: '📋', title: 'Coordinator offer to answer', sub: 'Match it or let him go before signing day.', tab: 'program', urgent: true })
+    if (g.ad?.goals.length) {
+      const met = g.ad.goals.filter(x => G.goalProgress(g!, x).done).length
+      out.push({ icon: '🏛', title: `AD goals: ${met} of ${g.ad.goals.length} met`, sub: g.ad.goals.map(x => `${G.goalProgress(g!, x).done ? '✓' : '·'} ${x.text}`).join('  '), tab: 'program' })
+    }
+    return out
+  })
   const late = $derived(g?.signing && g.signing.shown >= g.signing.picks.length ? G.latePool(g) : [])
   function signLate(r: Recruit) { if (g) flash(G.signLate(g, r.id)) }
   // playing time
@@ -399,7 +423,7 @@
 
   const gainStr = (r: Recruit, a: 'contact' | 'visit') => `about +${Math.round(G.expectedGain(g!, r, a))}`
 
-  function sim() { if (!g) return; swapFrom = null; G.simWeek(g); if (g.phase === 'offseason') tab = 'team' }
+  function sim() { if (!g) return; swapFrom = null; G.simWeek(g); if (g.phase === 'offseason') tab = 'week' }
   // Gamecast: sim the week as usual, then replay your game's drives before the recap shows.
   let watching = $state<{ game: Game; label: string } | null>(null)
   function watchGame() {
@@ -883,13 +907,9 @@
   </section>
 
   <main>
-    {#if tab === 'team'}
+    {#if tab === 'week'}
       <div class="layout">
         <div class="col">
-          {#if playerSel !== null && me.roster.some(x => x.id === playerSel)}
-            {@const sp = me.roster.find(x => x.id === playerSel)!}
-            {#key sp.id}<section class="card pcard cardin">{@render playerCard(sp, starterIds.has(sp.id))}</section>{/key}
-          {/if}
           <section class="card matchup" class:gameday={g.phase === 'season' && mySpot}>
             {#if g.phase === 'season' && mySpot}<div class="ribbon" aria-hidden="true">GAME DAY</div>{/if}
             {#if g.phase === 'season' && weather && weather !== 'clear' && weather !== 'indoors'}<div class="wxfx {weather}" aria-hidden="true"></div>{/if}
@@ -1005,9 +1025,77 @@
               <button class="btn primary block" onclick={sim}>Sim week</button>
             {/if}
           </section>
-
         </div>
+        <div class="col">
+          <section class="card">
+            <div class="cardhead"><h3>To do</h3></div>
+            <div class="todo">
+              {#each todos as t}
+                <button class="todoitem" class:urgent={t.urgent} onclick={() => go(t.tab)}>
+                  <span class="ticon" aria-hidden="true">{t.icon}</span>
+                  <span class="grow"><b>{t.title}</b><small>{t.sub}</small></span>
+                  <span class="chev" aria-hidden="true">▸</span>
+                </button>
+              {:else}
+                <p class="muted small">Nothing needs you right now.</p>
+              {/each}
+            </div>
+            <div class="quicklinks">
+              {#each TABS.filter(x => x.k !== 'week' && x.k !== 'settings') as t}
+                <button class="chip" onclick={() => go(t.k)}><span aria-hidden="true">{t.icon}</span>{t.label}</button>
+              {/each}
+            </div>
+          </section>
+          {#if g.lastRecap}
+            {@const rc = g.lastRecap}
+            {@const ro = rc.result ? G.team(g, rc.result.opp) : null}
+            <section class="card">
+              <div class="cardhead"><h3>Last week <small class="muted">{rc.label}</small></h3></div>
+              {#if rc.result && ro}
+                <div class="lastgame" class:win={rc.result.win}>
+                  <span class="wl">{rc.result.win ? 'W' : 'L'}</span>
+                  <span class="grow">{rc.result.my}–{rc.result.their} {rc.result.home ? 'vs' : 'at'} <b>{ro.school}</b></span>
+                  {@render badge(ro, 'sm')}
+                </div>
+              {/if}
+              {#if rc.lines.length}
+                <ul class="recap-lines">
+                  {#each rc.lines.slice(0, 8) as l}<li class={l.kind}><span class="ico">{RECAP_ICON[l.kind]}</span>{l.text}</li>{/each}
+                </ul>
+                {#if rc.lines.length > 8}<p class="muted small">+{rc.lines.length - 8} more</p>{/if}
+              {:else}<p class="muted small">A quiet week.</p>{/if}
+            </section>
+          {/if}
+          <section class="card">
+            <div class="cardhead"><h3>Around the league</h3></div>
+            <ul class="newsfeed">
+              {#each g.news.slice(0, 10) as n}<li>{n}</li>{:else}<li class="muted">No news yet.</li>{/each}
+            </ul>
+          </section>
+        </div>
+      </div>
 
+    {:else if tab === 'team'}
+      <div class="layout">
+        <div class="col">
+          {#if playerSel !== null && me.roster.some(x => x.id === playerSel)}
+            {@const sp = me.roster.find(x => x.id === playerSel)!}
+            {#key sp.id}<section class="card pcard cardin">{@render playerCard(sp, starterIds.has(sp.id))}</section>{/key}
+          {/if}
+          {#if !(playerSel !== null && me.roster.some(x => x.id === playerSel))}
+            <section class="card">
+              <div class="cardhead"><h3>Roster</h3></div>
+              <div class="rostersum">
+                <div class="stat"><b>{me.roster.length}<small>/{G.ROSTER_MAX}</small></b><small>Players</small></div>
+                <div class="stat"><b class:hot={hurtStarters.length > 0}>{me.roster.filter(p => p.inj).length}</b><small>Injured</small></div>
+                <div class="stat"><b>{g.focus.length}<small>/{G.MAX_FOCUS}</small></b><small>In training</small></div>
+                <div class="stat"><b class:hot={atRisk > 0}>{atRisk}</b><small>Unhappy</small></div>
+              </div>
+              {#if hurtStarters.length}<p class="muted small">Hurt starters: {hurtStarters.map(p => `${p.pos} ${p.last} (${p.inj} wk)`).join(', ')}.</p>{/if}
+              <p class="muted small">Tap a player to see his card, train him or change who starts.</p>
+            </section>
+          {/if}
+        </div>
         <div class="col">
           <section class="card flush">
             <div class="cardhead">
@@ -1736,7 +1824,7 @@
         <p class="muted">{G.AD_STRIKES} seasons in a row without meeting the AD's goals. A few smaller programs want you.</p>
         {#each g.fired.offers as id}
           {@const t = g.teams[id]}
-          <button class="pick" onclick={() => { G.takeJob(g!, id); tab = 'team'; flash(`Welcome to ${t.school}.`) }}>
+          <button class="pick" onclick={() => { G.takeJob(g!, id); tab = 'week'; flash(`Welcome to ${t.school}.`) }}>
             {@render badge(t, 'md')}
             <span class="grow"><b>{t.school}</b><small>{g.confNames[t.conf]} · Prestige {t.prestige.toFixed(1)}</small></span>
             <span class="btn sm primary">Take the job</span>

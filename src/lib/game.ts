@@ -112,6 +112,8 @@ export interface State {
   champion: number | null; report: SeasonReport | null
   portal?: Portal | null
   recap?: Recap | null
+  /** The last weekly recap, kept after you close it for the My Week page. */
+  lastRecap?: Recap | null
   staff?: Coach[]; staffMarket?: Coach[]
   ad?: AD
   awards?: Award[]
@@ -1141,6 +1143,7 @@ export function simWeek(g: State) {
   building.rankAfter = rankAt(g, lastPlayedWeek(g)).find(r => r.team.id === g.user)!.rank
   if (g.phase === 'offseason') building.lines.push({ kind: 'info', text: 'The season is over. The transfer portal is open until signing day.' })
   g.recap = building
+  g.lastRecap = building
   building = null
 }
 
