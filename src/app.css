@@ -773,3 +773,24 @@ input[type=color] { width: 36px; height: 32px; border: 1px solid var(--line); bo
 .poach .two { margin-top: 4px; }
 .coach.vacant b { color: var(--hot); }
 .poachcall { margin-top: 10px; }
+
+/* recruit school list (Open → Top 10 → Top 3) */
+.rstat.out { color: var(--muted); }
+.rrow.out { opacity: .55; }
+.stagechip { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); text-align: right; }
+.stagechip.s-top10 { color: var(--blue); }
+.stagechip.s-top3 { color: var(--hot); }
+.schoollist { list-style: none; padding: 0; margin: 0 0 6px; display: grid; gap: 4px; }
+.schoollist li { display: grid; grid-template-columns: 18px auto minmax(0, 1fr) 30% 32px; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; font-size: 14px; }
+.schoollist li.me { background: color-mix(in srgb, var(--blue) 12%, transparent); font-weight: 700; color: var(--blue); }
+.schoollist .rk { color: var(--muted); font-weight: 700; text-align: right; }
+.schoollist .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schoollist b { text-align: right; font-family: 'Barlow Condensed', sans-serif; font-size: 16px; }
+.classplan { display: grid; gap: 8px; margin: 10px 0; }
+.classplan .eyebrow { margin-right: 8px; }
+.classplan .shortlist { display: flex; flex-wrap: wrap; gap: 6px; }
+.classplan .chip { padding-left: 5px; }
+.classplan .hint { margin: 0; }
+.latesign { text-align: left; margin: 10px 0; }
+.latesign h3 { margin: 0 0 4px; }
+.sdlist li.need { box-shadow: inset 3px 0 0 var(--hot); }

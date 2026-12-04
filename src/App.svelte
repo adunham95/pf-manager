@@ -260,26 +260,40 @@
   const sel = $derived(g && selId !== null ? (g.recruits.find(r => r.id === selId) ?? null) : null)
   const weeksLeft = $derived(g && recruitingOpen ? G.REGULAR_WEEKS - g.week + 1 : 0)
 
-  type RStatus = { k: 'mine' | 'gone' | 'lead' | 'behind' | 'ready' | 'cold'; text: string }
+  type RStatus = { k: 'mine' | 'gone' | 'out' | 'lead' | 'behind' | 'ready' | 'cold'; text: string }
   function rStatus(r: Recruit): RStatus {
     if (r.committed === g!.user) return { k: 'mine', text: 'Committed' }
     if (r.committed !== null) return { k: 'gone', text: `Signed with ${G.team(g!, r.committed).abbr}` }
+    if (r.out) return { k: 'out', text: 'Cut you' }
     // The commit line is hidden: you only learn you've reached it when he's ready (or wants to commit).
-    const reached = r.interest >= r.rival
-    if (r.offered) return reached ? { k: 'lead', text: 'Wants to commit' } : { k: 'behind', text: 'Offered' }
-    return reached ? { k: 'ready', text: 'Ready to offer' } : { k: 'cold', text: 'No offer' }
+    const reached = r.interest >= r.line, rank = G.recruitRank(r)
+    if (r.offered) return reached ? { k: 'lead', text: 'Wants to commit' } : { k: rank === 1 ? 'lead' : 'behind', text: `Offered · #${rank}` }
+    return reached ? { k: 'ready', text: 'Ready to offer' } : { k: 'cold', text: `No offer · #${rank}` }
   }
   function rNote(r: Recruit) {
-    const rv = G.team(g!, r.rivalTeam).school
     if (r.committed === g!.user) return 'Committed. He joins your roster on signing day.'
     if (r.committed !== null) return `Signed with ${G.team(g!, r.committed).school}.`
+    if (r.out) return `He cut his list to ${r.stage === 'top3' ? 'a top 3' : 'a top 10'} without you. You can't recruit him anymore.`
     if (!recruitingOpen) return 'Recruiting is closed until next season.'
-    if (r.interest >= r.rival) {
+    if (r.interest >= r.line) {
       if (!r.offered) return 'He is ready. Offer him and he commits.'
-      return needs!.open <= 0 ? 'He wants to commit, but you have no open roster spots. Free one up to sign him.' : `You've passed ${rv}. He commits at the next check.`
+      return needs!.open <= 0 ? 'He wants to commit, but you have no open roster spots. Free one up to sign him.' : 'You\'ve done enough. He commits at the next check.'
     }
-    return `${rv} ${G.rivalHint(r)}. Keep building interest: he commits the moment you pass them, and you won't know where that line is until you get there.${r.offered ? '' : ' He only commits to schools that offer.'}`
+    const cut = r.stage === 'open' ? `Be in his top 10 after week ${r.cuts[0]} or you're out. `
+      : r.stage === 'top10' ? `Be in his top 3 after week ${r.cuts[1]} or you're out. ` : 'If nobody gets there this season, he picks from his top 3 on signing day. '
+    return `${cut}He commits to the first school that gets far enough ahead, and you won't know where that line is until you get there.${r.offered ? '' : ' He only commits to schools that offer.'}`
   }
+  /** His list with you in it at your rank, cut short in the open stage. */
+  function schoolRows(r: Recruit) {
+    const rows: { id: number; pts: number; me: boolean }[] = r.schools.map(s => ({ id: s.id, pts: s.pts, me: false }))
+    if (!r.out) rows.splice(G.recruitRank(r) - 1, 0, { id: g!.user, pts: r.interest, me: true })
+    const shown = rows.slice(0, 8), meRow = rows.findIndex(x => x.me)
+    if (meRow >= 8) shown.push(rows[meRow])
+    return { rows: shown.map(x => ({ ...x, rank: rows.indexOf(x) + 1 })), more: rows.length - shown.length, scale: Math.max(60, ...rows.map(x => x.pts)) }
+  }
+  const classPlan = $derived(g ? G.classPlan(g) : null)
+  const late = $derived(g?.signing && g.signing.shown >= g.signing.picks.length ? G.latePool(g) : [])
+  function signLate(r: Recruit) { if (g) flash(G.signLate(g, r.id)) }
   // playing time
   const games = $derived(g ? G.userGamesPlayed(g) : 0)
   const moods = $derived(me ? me.roster.filter(p => p.year < 4).map(p => ({ p, m: G.playerMorale(g!, p) })).sort((a, b) => a.m.score - b.m.score) : [])
@@ -304,7 +318,7 @@
   function hire(id: number) { if (g) flash(G.hireCoach(g, id)) }
   function keepCoach(id: number) { if (g) flash(G.keepCoach(g, id)) }
   function letGo(id: number) { if (g) flash(G.releaseCoach(g, id)) }
-  const RECAP_ICON: Record<G.RecapKind, string> = { injury: '✚', commit: '★', lost: '✕', visit: '⌂', goal: '✓', league: '🏆', trait: '⚡', info: '•', spotlight: '📺', bowl: '', award: '🏈', rivalry: '', staff: '📋' }
+  const RECAP_ICON: Record<G.RecapKind, string> = { injury: '✚', commit: '★', lost: '✕', list: '📋', visit: '⌂', goal: '✓', league: '🏆', trait: '⚡', info: '•', spotlight: '📺', bowl: '', award: '🏈', rivalry: '', staff: '📋' }
   const traitTag = (t?: G.Trait) => t ? G.TRAITS[t] : null
   // live signing day: pending (hats on the table), spinning (the pause), result (the pick)
   let sdPhase = $state<'pending' | 'spinning' | 'result'>('pending')
@@ -722,9 +736,8 @@
 {/snippet}
 
 {#snippet recruitDetail(r: Recruit)}
-  {@const rv = G.team(g!, r.rivalTeam)}
   {@const st = rStatus(r)}
-  {@const live = recruitingOpen && r.committed === null}
+  {@const live = recruitingOpen && r.committed === null && !r.out}
   <div class="rdetail">
     <div class="rd-head">
       <Face id={r.id} color={recruitColor(r)} size="lg" />
@@ -759,11 +772,21 @@
     <div class="race">
       <div class="race-top">
         <span class="you">Your interest <b>{r.interest}</b></span>
-        <span class="them">{@render badge(rv, 'sm')} <span><small>Top rival</small>{rv.school}</span></span>
+        {#if r.committed === null}<span class="stagechip s-{r.stage}">{G.stageText(r)}</span>{/if}
       </div>
-      <div class="race-bar" class:ahead={r.interest >= r.rival}>
-        <i style="width:{Math.min(100, r.interest / 1.4)}%"></i>
-      </div>
+      {#if r.committed === null}
+        {@const list = schoolRows(r)}
+        <ol class="schoollist" aria-label="Schools after him">
+          {#each list.rows as row (row.id)}
+            {@const t = G.team(g!, row.id)}
+            <li class:me={row.me}>
+              <span class="rk">{row.rank}</span>{@render badge(t, 'sm')}<span class="nm">{row.me ? 'You' : t.school}</span>
+              <span class="bar" class:ahead={row.me && row.rank === 1}><i style="width:{row.pts / list.scale * 100}%"></i></span><b>{row.pts}</b>
+            </li>
+          {/each}
+        </ol>
+        {#if list.more}<p class="muted small">+{list.more} more school{list.more > 1 ? 's' : ''}</p>{/if}
+      {/if}
       <p class="race-note">{rNote(r)}</p>
     </div>
 
@@ -1032,6 +1055,24 @@
           <div class="stat"><b>{weeksLeft}</b><small>{weeksLeft === 1 ? 'Week left' : 'Weeks left'}</small></div>
         </div>
         {#if !recruitingOpen}<p class="hint">Recruiting is closed until next season.</p>{/if}
+        {#if classPlan}
+          <div class="classplan">
+            <div><span class="eyebrow">Class plan</span>
+              <span class="small">{classPlan.commits} committed · {classPlan.live} live offer{classPlan.live === 1 ? '' : 's'}{classPlan.top3 ? ` (${classPlan.top3} in a top 3)` : ''} · {classPlan.open} open spot{classPlan.open === 1 ? '' : 's'}</span></div>
+            {#if classPlan.short.length}
+              <div class="shortlist">
+                {#each classPlan.short as x}
+                  <button class="chip" class:need={x.offers < x.need} onclick={() => (posFilter = x.pos)}>
+                    <span class="pill {x.pos}">{x.pos}</span> need {x.need} · {x.offers} offer{x.offers === 1 ? '' : 's'}
+                  </button>
+                {/each}
+              </div>
+            {:else}<span class="muted small">Every starting spot is covered for next season.</span>{/if}
+            {#if classPlan.warn}
+              <p class="hint">{classPlan.weeksLeft} week{classPlan.weeksLeft === 1 ? '' : 's'} left and you don't have enough offers out at {classPlan.short.filter(x => x.offers < x.need).map(x => x.pos).join(', ')}. Starting spots still empty after signing day go to walk-ons, and in the late signing period you can pick up leftover {G.LATE_MAX_STARS}★-and-under recruits.</p>
+            {/if}
+          </div>
+        {/if}
         {@render positionGrid(posFilter, v => (posFilter = v), 'recruits')}
         {#if commitList.length}
           <div class="classrow">
@@ -1071,7 +1112,7 @@
                   <span class="stars">{starStr(r.stars)}</span>
                 </span>
                 <span class="rmini">
-                  <span class="bar" class:ahead={r.interest >= r.rival}><i style="width:{Math.min(100, r.interest / 1.4)}%"></i></span>
+                  <span class="bar" class:ahead={!r.out && G.recruitRank(r) === 1}><i style="width:{Math.min(100, r.interest / 1.4)}%"></i></span>
                   <span class="rstat {st.k}">{st.text}</span>
                 </span>
                 <span class="nums"><b>{estRange(r)}</b><small>OVR</small></span>
@@ -1591,7 +1632,7 @@
     {@const done = sd.shown >= sd.picks.length}
     <div class="modal" role="dialog" aria-modal="true" aria-label="National Signing Day">
       <div class="card recap signing">
-        <div class="eyebrow">📜 National Signing Day · {Math.min(sd.shown + (sdPhase === 'result' ? 0 : 1), sd.picks.length)} of {sd.picks.length}</div>
+        <div class="eyebrow">📜 National Signing Day{#if sd.picks.length} · {Math.min(sd.shown + (sdPhase === 'result' ? 0 : 1), sd.picks.length)} of {sd.picks.length}{/if}</div>
         {#if sd.buzz}<p class="sdbuzz">🏆 {sd.buzz}</p>{/if}
         {#if done && sdPhase !== 'result'}
           {@const mine = sd.picks.filter(x => x.mine)}
@@ -1603,6 +1644,21 @@
                 <span class="grow"></span>{@render badge(G.team(g, x.winner), 'sm')}</li>
             {/each}
           </ul>
+          {#if needs && needs.open > 0 && late.length}
+            <div class="latesign">
+              <h3>Late signing period <small class="muted">{needs.open} open spot{needs.open === 1 ? '' : 's'}</small></h3>
+              <p class="muted small">These {G.LATE_MAX_STARS}★-and-under recruits are still unsigned. Pick any of them and they join your class. Positions you're short at come first.</p>
+              <ul class="sdlist">
+                {#each late.slice(0, 12) as r (r.id)}
+                  <li class:need={needs.need[r.pos] > 0}><span class="pill {r.pos}">{r.pos}</span><b>{r.first} {r.last}</b><span class="stars">{'★'.repeat(r.stars)}</span>
+                    <span class="grow"></span><span class="small muted">{estRange(r)} OVR</span>
+                    <button class="btn sm" onclick={() => signLate(r)}>Sign</button></li>
+                {/each}
+              </ul>
+            </div>
+          {:else if needs && needs.open > 0}
+            <p class="muted small">You have {needs.open} open spot{needs.open === 1 ? '' : 's'}, but nobody is left to sign. Empty starting spots get walk-ons.</p>
+          {/if}
           <button class="btn primary block" onclick={() => G.finishSigningDay(g!)}>On to the offseason</button>
         {:else}
           {@const x = sdPhase === 'result' ? sd.picks[sd.shown - 1] : sd.picks[sd.shown]}

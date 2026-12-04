@@ -51,7 +51,17 @@ export interface Game {
 export interface Recruit {
   id: number; first: string; last: string; pos: Pos; stars: number
   ovr: number; pot: number; dev: Dev; scouted: boolean; offered: boolean; visited: boolean
-  interest: number; rival: number; rivalTeam: number; committed: number | null
+  interest: number
+  /** Hidden: the first school to reach this lands him (you also need an offer and a roster spot). */
+  line: number
+  /** Other schools in the race, most interested first. */
+  schools: RecruitSchool[]
+  stage: RecruitStage
+  /** Weeks his list is cut to a top 10 and then a top 3, after that week's games. */
+  cuts: [number, number]
+  /** You missed a cut and can't recruit him anymore. */
+  out?: boolean
+  committed: number | null
   trait?: Trait
   skills?: number[]
   /** Rated like a 5-star despite fewer stars. Hidden until scouted. */
@@ -61,6 +71,9 @@ export interface Recruit {
   /** Week of a game-day visit. A home win that week adds interest, a loss takes some away. */
   visitWeek?: number
 }
+/** A school chasing a recruit. pace is its hidden weekly pull, as a share of his line. */
+export interface RecruitSchool { id: number; pts: number; pace: number }
+export type RecruitStage = 'open' | 'top10' | 'top3'
 export interface SeasonReport {
   year: number; record: string; finish: string; prestigeBefore: number; prestigeAfter: number
   graduated: string[]; signed: string[]; cut: string[]; walkOns: number; bigJumps: string[]
@@ -200,7 +213,7 @@ function rollTrait(): Trait | undefined {
 }
 
 // ---------- Weekly recap ----------
-export type RecapKind = 'injury' | 'commit' | 'lost' | 'visit' | 'goal' | 'league' | 'trait' | 'info' | 'spotlight' | 'bowl' | 'award' | 'rivalry' | 'staff'
+export type RecapKind = 'injury' | 'commit' | 'lost' | 'list' | 'visit' | 'goal' | 'league' | 'trait' | 'info' | 'spotlight' | 'bowl' | 'award' | 'rivalry' | 'staff'
 export interface Recap {
   week: number; label: string; rankBefore: number; rankAfter: number
   result?: { opp: number; my: number; their: number; win: boolean; home: boolean; type: GameType; spotlight?: boolean; fanDelta?: number; attendance?: number }
@@ -543,6 +556,27 @@ export function recruitWouldStart(g: State, r: Recruit) {
   const n = STARTERS[r.pos]
   return pool.length < n || pool[n - 1].ovr < r.ovr
 }
+/** Weeks (after that week's games) a recruit cuts his list to a top 10, and then to a top 3. */
+export const CUT_TOP10: [number, number] = [3, 5]
+export const CUT_TOP3: [number, number] = [7, 9]
+/** Weekly pull of the front-runner and of the other schools, as a share of his line. Tuned so about half of each class signs before signing day. */
+const FRONT_PACE = 0.045
+const PACK_PACE = 0.015
+/** Schools left in a top 3 push harder. */
+const TOP3_PUSH = 1.2
+/**
+ * The schools after a recruit: 8 to 20, more for higher stars, mostly programs whose prestige fits his stars.
+ * One front-runner starts well ahead; the pack starts low, a few of them fast.
+ */
+function makeSchoolList(g: State, stars: number, line: number): RecruitSchool[] {
+  const fit = (t: Team) => Math.max(0.15, 1 - Math.abs(t.prestige - stars * 2) / 6)
+  const ai = g.teams.filter(t => t.id !== g.user).map(t => ({ t, f: fit(t), k: fit(t) + (rnd() - 0.5) * 0.6 }))
+    .sort((a, b) => b.k - a.k).slice(0, 6 + stars * 2 + ri(0, 4))
+  return ai.map(({ t, f }, i) => i === 0
+    ? { id: t.id, pts: Math.round(line * (0.3 + 0.4 * rnd())), pace: FRONT_PACE * (0.15 + 3 * rnd() ** 2) }
+    : { id: t.id, pts: Math.round(line * (0.05 + 0.35 * f * rnd())), pace: PACK_PACE * f * (0.3 + 2.6 * rnd() ** 3) })
+    .sort((a, b) => b.pts - a.pts)
+}
 function starRoll() { const r = rnd(); return r < 0.04 ? 5 : r < 0.18 ? 4 : r < 0.53 ? 3 : r < 0.83 ? 2 : 1 }
 function makeRecruits(g: State): Recruit[] {
   const list: Recruit[] = []
@@ -553,12 +587,13 @@ function makeRecruits(g: State): Recruit[] {
     // Blue-chip 5-stars can start as freshmen. Hidden gems look like 2-4 stars but are rated like 5-stars; only scouting shows it.
     const gem = stars >= 2 && stars <= 4 && rnd() < GEM_CHANCE
     if (stars === 5 || gem) { ovr = ELITE_OVR + ri(0, 10); pot = clamp(ovr + ri(gem ? 8 : 10, gem ? 16 : 18), 0, 99) }
-    const rivals = g.teams.filter(t => t.id !== g.user).sort((a, b) => Math.abs(a.prestige - stars * 2) - Math.abs(b.prestige - stars * 2) + (rnd() - 0.5) * 3)
     const pos = pick(weights)
+    const line = 28 + stars * 13 + ri(0, 15)
     list.push({
       id: newId(g), first: pick(FIRST), last: pick(LAST), pos, stars, ovr, pot, dev: rollDev(), skills: makeSkills(ovr, pos, rnd),
       scouted: false, offered: false, visited: false, interest: ri(0, 15),
-      rival: 28 + stars * 13 + ri(0, 15), rivalTeam: rivals[0].id, committed: null, trait: rollTrait(), ...(gem ? { gem } : {}),
+      line, schools: makeSchoolList(g, stars, line), stage: 'open', cuts: [ri(CUT_TOP10[0], CUT_TOP10[1]), ri(CUT_TOP3[0], CUT_TOP3[1])],
+      committed: null, trait: rollTrait(), ...(gem ? { gem } : {}),
     })
   }
   // By stars only: sorting by OVR would put the hidden gems at the top of their tier and give them away.
@@ -1036,7 +1071,7 @@ export function simWeek(g: State) {
       const bonusFans = win && gm.type === 'bowl' ? 3 : win && (gm.type === 'quarter' || gm.type === 'semi') ? 4 : gm.rivalry !== undefined ? (win ? RIVAL_FANS : -RIVAL_FANS) : 0
       if (gm.rivalry !== undefined && win) {
         let n = 0
-        for (const r of g.recruits) if (r.committed === null && r.rivalTeam === opp.id && (r.offered || r.interest >= 15)) { r.interest += RIVAL_RECRUIT; n++ }
+        for (const r of g.recruits) if (r.committed === null && !r.out && r.schools.some(s => s.id === opp.id) && (r.offered || r.interest >= 15)) { r.interest += RIVAL_RECRUIT; n++ }
         if (n) log(g, 'rivalry', `${n} recruit${n > 1 ? 's' : ''} ${opp.school} is chasing took notice of the win (+${RIVAL_RECRUIT} interest).`)
       }
       g.fans = clamp(fansOf(g) + fanDelta + bonusFans, 0, 100)
@@ -1049,7 +1084,7 @@ export function simWeek(g: State) {
       if (gm.spotlight) {
         let n = 0
         for (const r of g.recruits) {
-          if (r.committed !== null) continue
+          if (r.committed !== null || r.out) continue
           if (r.offered) { r.interest = Math.max(0, r.interest + (win ? 6 : -3)); n++ }
           else if (win && r.interest >= 20) { r.interest += 3; n++ }
         }
@@ -1066,7 +1101,7 @@ export function simWeek(g: State) {
       // game-day visits
       const ranked = (oppRank.get(opp.id) ?? 99) <= TOP_N
       for (const r of g.recruits) {
-        if (r.visitWeek !== g.week || r.committed !== null) continue
+        if (r.visitWeek !== g.week || r.committed !== null || r.out) continue
         const base = visitSwing(g, win, ranked) + (win && userHome ? Math.round((fansOf(g) - 50) / 12) : 0)
         const delta = gm.spotlight ? Math.round(base * 1.5) : base
         r.interest = Math.max(0, r.interest + delta)
@@ -1512,9 +1547,11 @@ export function rosterOutlook(g: State): PositionOutlook[] {
 }
 
 // ---------- Recruiting ----------
-/** A rough read on the competition for a recruit, without giving away the number you need to reach. */
-export function rivalHint(r: Recruit) {
-  return r.rival >= 95 ? 'is all over him' : r.rival >= 78 ? 'is pushing hard for him' : r.rival >= 60 ? 'is recruiting him seriously' : 'is only lightly involved'
+/** Your place on his list: 1 + the schools with more interest than you (you win ties). */
+export const recruitRank = (r: Recruit) => 1 + r.schools.filter(s => s.pts > r.interest).length
+export function stageText(r: Recruit) {
+  return r.stage === 'open' ? `Open · cuts to a top 10 after week ${r.cuts[0]}`
+    : r.stage === 'top10' ? `Top 10 · cuts to a top 3 after week ${r.cuts[1]}` : 'Top 3 · picks by signing day'
 }
 /** The same read for a transfer. Portal rivals run lower than high-school ones, so the cutoffs do too. */
 export function portalRivalHint(e: PortalEntry) {
@@ -1544,6 +1581,7 @@ export function expectedGain(g: State, r: Recruit, action: 'contact' | 'visit') 
 }
 export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' | 'visit' | 'offer') {
   if (r.committed !== null || g.phase !== 'season' || g.week > REGULAR_WEEKS) return 'Recruiting is closed.'
+  if (r.out) return `${r.first} ${r.last} cut you from his list.`
   setSeed(g.seed)
   let msg = ''
   if (action === 'offer') {
@@ -1569,21 +1607,41 @@ export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' 
   return msg
 }
 function checkCommit(g: State, r: Recruit) {
-  if (r.committed === null && r.offered && r.interest >= r.rival && rosterNeeds(g).open > 0) {
+  if (r.committed === null && !r.out && r.offered && r.interest >= r.line && rosterNeeds(g).open > 0) {
     r.committed = g.user
     log(g, 'commit', `COMMIT: ${'★'.repeat(r.stars)} ${r.pos} ${r.first} ${r.last} committed to you!`)
   }
 }
+/** Cuts his list to n schools. You stay if you're in the top n (taking one of the spots); otherwise you're out. */
+function cutList(g: State, r: Recruit, n: 10 | 3) {
+  const name = `${r.stars}★ ${r.pos} ${r.first} ${r.last}`, what = n === 10 ? 'a top 10' : 'a top 3'
+  r.stage = n === 10 ? 'top10' : 'top3'
+  if (r.out) { r.schools = r.schools.slice(0, n); return }
+  const engaged = r.offered || !!r.followed || r.interest > 25
+  if (recruitRank(r) <= n) {
+    r.schools = r.schools.slice(0, n - 1)
+    if (r.offered || r.followed) log(g, 'list', `${name} named you in ${what}.`)
+    return
+  }
+  r.schools = r.schools.slice(0, n)
+  r.out = true
+  r.offered = false
+  if (engaged) log(g, 'lost', `${name} cut his list to ${what} without you.`)
+}
 function recruitingTick(g: State) {
-  const late = g.week / REGULAR_WEEKS
   for (const r of g.recruits) {
     if (r.committed !== null) continue
     checkCommit(g, r)
     if (r.committed !== null) continue
-    r.rival += ri(0, 2)
-    if (rnd() < 0.02 + late * 0.06 + r.stars * 0.005) {
-      r.committed = r.rivalTeam
-      if (r.offered || r.interest > 25) log(g, 'lost', `Lost ${r.first} ${r.last} (${r.stars}★ ${r.pos}) to ${g.teams[r.rivalTeam].school}.`)
+    const push = r.stage === 'top3' ? TOP3_PUSH : 1
+    for (const s of r.schools) s.pts += Math.round(r.line * s.pace * (0.5 + rnd()) * push)
+    r.schools.sort((a, b) => b.pts - a.pts)
+    if (r.stage === 'open' && g.week >= r.cuts[0]) cutList(g, r, 10)
+    else if (r.stage === 'top10' && g.week >= r.cuts[1]) cutList(g, r, 3)
+    const top = r.schools[0]
+    if (top.pts >= r.line) {
+      r.committed = top.id
+      if (!r.out && (r.offered || r.interest > 25)) log(g, 'lost', `Lost ${r.first} ${r.last} (${r.stars}★ ${r.pos}) to ${g.teams[top.id].school}.`)
     }
   }
 }
@@ -1681,9 +1739,19 @@ export function postseasonBuzz(g: State): { bonus: number; text: string } | null
 /** Base chance tops out here; your postseason buzz can push it up to SIGNING_MAX. */
 const SIGNING_BASE_MAX = 0.45
 const SIGNING_MAX = 0.6
-/** Your chance with an undecided recruit you offered: real if you're close to his line, slim if not, better after a big postseason. */
+/** Signing day finalists besides you: the top 2 on his list when you're in it, otherwise his top 3. */
+const finalists = (r: Recruit, withYou: boolean) => r.schools.slice(0, withYou ? 2 : 3)
+/** Your chance with an undecided recruit you offered: your interest squared against his other finalists', better after a big postseason. */
 function signingChance(r: Recruit, bonus = 0) {
-  return Math.min(SIGNING_MAX, clamp(0.5 + (r.interest - r.rival) / 40, 0.02, SIGNING_BASE_MAX) + bonus)
+  const you = r.interest ** 2, them = finalists(r, true).reduce((n, s) => n + s.pts ** 2, 0)
+  return Math.min(SIGNING_MAX, clamp(you / Math.max(1, you + them), 0.02, SIGNING_BASE_MAX) + bonus)
+}
+/** Which finalist he picks when it isn't you: weighted by interest squared. */
+function finalistPick(r: Recruit, withYou: boolean) {
+  const f = finalists(r, withYou)
+  let x = rnd() * f.reduce((n, s) => n + s.pts ** 2, 0)
+  for (const s of f) { x -= s.pts ** 2; if (x <= 0) return s.id }
+  return f[0].id
 }
 const oddsWord = (c: number) => c >= 0.5 ? 'Strong chance' : c >= 0.35 ? 'Good chance' : c >= 0.2 ? 'Real shot' : c >= 0.08 ? 'Long shot' : 'Hail Mary'
 /**
@@ -1695,22 +1763,22 @@ export function startSigningDay(g: State) {
   if (g.phase !== 'offseason' || g.signing) return !!g.signing
   setSeed(g.seed)
   const undecided = g.recruits.filter(r => r.committed === null)
-  const mine = undecided.filter(r => r.offered)
-  const others = undecided.filter(r => !r.offered && r.stars >= 4).sort((a, b) => b.stars - a.stars || b.ovr - a.ovr).slice(0, 4)
-  if (!mine.length && !others.length) { g.seed = getSeed(); return false }
+  const mine = undecided.filter(r => r.offered && !r.out)
+  const others = undecided.filter(r => !mine.includes(r) && r.stars >= 4).sort((a, b) => b.stars - a.stars || b.ovr - a.ovr).slice(0, 4)
+  if (!mine.length && !others.length && (rosterNeeds(g).open <= 0 || !undecided.some(r => r.stars <= LATE_MAX_STARS))) { g.seed = getSeed(); return false }
   let open = rosterNeeds(g).open
   const buzz = postseasonBuzz(g)
   const picks: SigningPick[] = []
   // Smaller names first, building to the biggest.
   for (const r of [...mine, ...others].sort((a, b) => a.stars - b.stars || a.ovr - b.ovr)) {
-    const isMine = r.offered
+    const isMine = mine.includes(r)
     const chance = isMine ? signingChance(r, buzz?.bonus ?? 0) : 0
-    let winner = r.rivalTeam, noRoom = false
+    let winner = finalistPick(r, isMine), noRoom = false
     if (isMine && rnd() < chance) { if (open > 0) { winner = g.user; open-- } else noRoom = true }
     r.committed = winner
     picks.push({
       id: r.id, name: `${r.first} ${r.last}`, pos: r.pos, stars: r.stars,
-      schools: isMine ? [g.user, r.rivalTeam] : [r.rivalTeam, ...shuffle(g.teams.filter(t => t.id !== r.rivalTeam && t.id !== g.user)).slice(0, 2).map(t => t.id)],
+      schools: [...(isMine ? [g.user] : []), ...finalists(r, isMine).map(s => s.id)],
       winner, odds: isMine ? oddsWord(chance) : '', mine: isMine, ...(noRoom ? { noRoom } : {}),
     })
   }
@@ -1723,6 +1791,40 @@ export function revealNextSigning(g: State) {
   if (!s || s.shown >= s.picks.length) return
   const pk = s.picks[s.shown++]
   if (pk.mine) g.news.unshift(pk.winner === g.user ? `SIGNING DAY: ${'★'.repeat(pk.stars)} ${pk.pos} ${pk.name} picked you!` : `Signing day: ${pk.pos} ${pk.name} picked ${team(g, pk.winner).school}.`)
+}
+/** Highest star rating you can pick up in the late signing period, after the reveals. */
+export const LATE_MAX_STARS = 2
+/** Late signing: undecided 1 and 2-star recruits nobody landed. Sign them straight into open roster spots, need first. */
+export function latePool(g: State) {
+  if (!g.signing) return []
+  const need = rosterNeeds(g).need
+  return g.recruits.filter(r => r.committed === null && r.stars <= LATE_MAX_STARS)
+    .sort((a, b) => Number(need[b.pos] > 0) - Number(need[a.pos] > 0) || b.stars - a.stars || b.interest - a.interest)
+}
+export function signLate(g: State, id: number) {
+  const r = g.recruits.find(x => x.id === id)
+  if (!g.signing || !r || r.committed !== null || r.stars > LATE_MAX_STARS) return 'He is not available.'
+  if (rosterNeeds(g).open <= 0) return 'No open roster spots.'
+  r.committed = g.user
+  g.news.unshift(`Late signing: ${'★'.repeat(r.stars)} ${r.pos} ${r.first} ${r.last} joined your class.`)
+  return `Signed ${r.first} ${r.last}.`
+}
+export interface ClassPlan {
+  open: number; commits: number; live: number; top3: number; weeksLeft: number
+  /** Positions short of starters next season, with how many live offers you have there. */
+  short: { pos: Pos; need: number; offers: number }[]
+  warn: boolean
+}
+/** How your class is shaping up against next season's roster: open spots, live offers and positions still short. */
+export function classPlan(g: State): ClassPlan {
+  const n = rosterNeeds(g)
+  const live = g.recruits.filter(r => r.offered && r.committed === null && !r.out)
+  const short = POSITIONS.filter(p => n.need[p] > 0).map(pos => ({ pos, need: n.need[pos], offers: live.filter(r => r.pos === pos).length }))
+  const weeksLeft = g.phase === 'season' && g.week <= REGULAR_WEEKS ? REGULAR_WEEKS - g.week + 1 : 0
+  return {
+    open: n.open, commits: n.commits, live: live.length, top3: live.filter(r => r.stage === 'top3').length, weeksLeft, short,
+    warn: weeksLeft > 0 && weeksLeft <= 4 && short.some(s => s.offers < s.need),
+  }
 }
 export function revealAllSigning(g: State) { while (g.signing && g.signing.shown < g.signing.picks.length) revealNextSigning(g) }
 /** Ends signing day and moves on to the offseason recap. */
@@ -1794,7 +1896,7 @@ export function advanceOffseason(g: State) {
   }
   // signing day
   for (const r of g.recruits) {
-    if (r.committed === null) r.committed = r.rivalTeam
+    if (r.committed === null) r.committed = r.schools[0].id
     const t = g.teams[r.committed]
     if (t.roster.length >= ROSTER_MAX && t.id !== g.user) continue
     t.roster.push({ id: r.id, first: r.first, last: r.last, pos: r.pos, year: 1, ovr: r.ovr, pot: r.pot, dev: r.dev, stars: r.stars, snaps: 0, skills: [...skillsOf(r)], ...(r.trait ? { trait: r.trait } : {}) })
@@ -2153,7 +2255,12 @@ export function takeJob(g: State, id: number) {
   g.staff = ROLE_LIST.map(r => makeCoach(g, r, 1))
   g.staffMarket = makeMarket(g)
   g.ad = { goals: makeGoals(g), strikes: 0, bonus: 0 }
-  for (const r of g.recruits) { r.offered = false; r.visited = false; r.scouted = false; r.visitWeek = undefined; if (r.committed === old.id) r.committed = null }
+  for (const r of g.recruits) {
+    r.offered = false; r.visited = false; r.scouted = false; r.out = false; r.visitWeek = undefined
+    if (r.committed === old.id) r.committed = null
+    // Your new school can't be one of the schools you're racing.
+    if (r.schools.some(s => s.id === id)) r.schools = makeSchoolList(g, r.stars, r.line)
+  }
   g.points = weeklyPoints(g)
   g.seed = getSeed()
   g.news.unshift(`Fired by ${old.school}. You are the new head coach at ${g.teams[id].school}.`)
