@@ -130,6 +130,13 @@
   const next = $derived(g ? G.userNextGame(g) : undefined)
   const opp = $derived(g && next ? G.team(g, next.home === g.user ? next.away : next.home) : null)
   const needs = $derived(g ? G.rosterNeeds(g) : null)
+  /** Commits and transfers you can still add, oversigning included. */
+  const room = $derived(g ? G.signRoom(g) : 0)
+  /** Players over the roster limit. Week 1 can't be played until they're cut. */
+  const over = $derived(g ? G.overRoster(g) : 0)
+  /** Open spots, or how far you've oversigned. */
+  const spotsStat = (open: number) => open < 0 ? { n: `+${-open}`, label: 'Oversigned' } : { n: `${open}`, label: 'Open spots' }
+  function autoCut() { if (g) { const c = G.autoCutRoster(g); flash(c.length ? `Cut ${c.length}: ${c.join(', ')}.` : 'Your roster is already set.') } }
   const ranks = $derived(g ? G.rankings(g) : [])
   const rankOf = $derived(new Map(ranks.map(r => [r.team.id, r.rank])))
   const confRanks = $derived(g ? G.confRankings(g) : [])
@@ -277,7 +284,7 @@
     if (!recruitingOpen) return 'Recruiting is closed until next season.'
     if (r.interest >= r.line) {
       if (!r.offered) return 'He is ready. Offer him and he commits.'
-      return needs!.open <= 0 ? 'He wants to commit, but you have no open roster spots. Free one up to sign him.' : 'You\'ve done enough. He commits at the next check.'
+      return room <= 0 ? `He wants to commit, but you're already ${G.OVERSIGN_MAX} over your open spots. Free one up to sign him.` : 'You\'ve done enough. He commits at the next check.'
     }
     const cut = r.stage === 'open' ? `Be in his top 10 after week ${r.cuts[0]} or you're out. `
       : r.stage === 'top10' ? `Be in his top 3 after week ${r.cuts[1]} or you're out. ` : 'If nobody gets there this season, he picks from his top 3 on signing day. '
@@ -298,6 +305,7 @@
   const todos = $derived.by((): Todo[] => {
     if (!g || !needs || !classPlan) return []
     const out: Todo[] = []
+    if (over && g.phase === 'season') out.push({ icon: '📋', title: `Finalize your roster: cut ${over}`, sub: `You're at ${me!.roster.length}/${G.ROSTER_MAX}. Cut down before you can play week ${g.week}.`, tab: 'team', urgent: true })
     if (recruitingOpen) {
       const danger = g.recruits.filter(r => r.offered && r.committed === null && !r.out &&
         ((r.stage === 'open' && r.cuts[0] === g!.week && G.recruitRank(r) > 10) || (r.stage === 'top10' && r.cuts[1] === g!.week && G.recruitRank(r) > 3)))
@@ -530,7 +538,8 @@
     {#if gm.attendance}<span>Attendance {gm.attendance.toLocaleString()}{gm.attendance >= G.stadiumSeats(g!) ? ' (sellout)' : ''}</span>{/if}
     {#if gm.fanDelta}<span class:up={gm.fanDelta > 0} class:down={gm.fanDelta < 0}>Fans {gm.fanDelta > 0 ? '+' : ''}{gm.fanDelta}</span>{/if}
   </p>
-  {#if gm.potg}<p class="potg"><span class="eyebrow">Player of the game</span> {gm.potg}</p>{/if}
+  {#if gm.potg}<p class="potg"><span class="eyebrow">Offensive player of the game</span> {gm.potg}</p>{/if}
+  {#if gm.dpotg}<p class="potg"><span class="eyebrow">Defensive player of the game</span> {gm.dpotg}</p>{/if}
 {/snippet}
 
 {#snippet gameLog(gm: Game, withBox = true)}
@@ -1014,9 +1023,16 @@
                   <p class="muted small">Lean into what your team does well and where they're weak, and set your defense for what you think they'll call. Coaches mix it up, so it's never certain.</p>
                 </div>
               {/if}
+              {#if over}
+                <div class="portalcall">
+                  <div class="grow"><b>📋 Finalize your roster</b>
+                    <div class="muted small">You're at {me.roster.length}/{G.ROSTER_MAX}. Cut {over} player{over > 1 ? 's' : ''} before kickoff.</div></div>
+                  <button class="btn" onclick={() => (tab = 'team')}>My Team</button>
+                </div>
+              {/if}
               <div class="two playrow">
-                <button class="btn block" onclick={watchGame}>📺 Watch it live</button>
-                <button class="btn primary block" onclick={sim}>Play week {g.week}</button>
+                <button class="btn block" disabled={over > 0} onclick={watchGame}>📺 Watch it live</button>
+                <button class="btn primary block" disabled={over > 0} onclick={sim}>Play week {g.week}</button>
               </div>
             {:else}
               <div class="eyebrow">{weekLabel}</div>
@@ -1086,13 +1102,20 @@
             <section class="card">
               <div class="cardhead"><h3>Roster</h3></div>
               <div class="rostersum">
-                <div class="stat"><b>{me.roster.length}<small>/{G.ROSTER_MAX}</small></b><small>Players</small></div>
+                <div class="stat"><b class:hot={over > 0}>{me.roster.length}<small>/{G.ROSTER_MAX}</small></b><small>Players</small></div>
                 <div class="stat"><b class:hot={hurtStarters.length > 0}>{me.roster.filter(p => p.inj).length}</b><small>Injured</small></div>
                 <div class="stat"><b>{g.focus.length}<small>/{G.MAX_FOCUS}</small></b><small>In training</small></div>
                 <div class="stat"><b class:hot={atRisk > 0}>{atRisk}</b><small>Unhappy</small></div>
               </div>
               {#if hurtStarters.length}<p class="muted small">Hurt starters: {hurtStarters.map(p => `${p.pos} ${p.last} (${p.inj} wk)`).join(', ')}.</p>{/if}
               <p class="muted small">Tap a player to see his card, train him or change who starts.</p>
+            </section>
+          {/if}
+          {#if over}
+            <section class="card">
+              <div class="cardhead"><h3>Finalize your roster</h3></div>
+              <p class="muted small">You signed {over} more than the {G.ROSTER_MAX}-man limit. Open a player's card and cut him, or let the staff cut your lowest-rated players with depth behind them. You can't play week {g.week} until you're at {G.ROSTER_MAX}.</p>
+              <button class="btn primary block" onclick={autoCut}>Auto-cut {over} player{over > 1 ? 's' : ''}</button>
             </section>
           {/if}
         </div>
@@ -1128,7 +1151,7 @@
                 {/if}
               </div>
             {/each}
-            <p class="muted small pad">Training: {g.focus.length}/{G.MAX_FOCUS}. Players in training improve a little every week. Recruiting fills open spots on signing day.</p>
+            <p class="muted small pad">Training: {g.focus.length}/{G.MAX_FOCUS}. Players in training improve a little every week. Recruiting fills open spots on signing day, and you can oversign by up to {G.OVERSIGN_MAX} and cut down before week 1.</p>
           </section>
         </div>
       </div>
@@ -1139,14 +1162,14 @@
           <div class="stat"><b>{recruitingOpen ? g.points : 0}<small>/{G.weeklyPoints(g)}</small></b><small>Points this week</small><span class="meter"><i style="width:{recruitingOpen ? g.points / G.weeklyPoints(g) * 100 : 0}%"></i></span></div>
           <div class="stat"><b>{offers}<small>/{G.MAX_OFFERS}</small></b><small>Open offers</small><span class="meter"><i style="width:{offers / G.MAX_OFFERS * 100}%"></i></span></div>
           <div class="stat"><b>{needs.commits}</b><small>Commits</small></div>
-          <div class="stat"><b class:hot={needs.open <= 0}>{needs.open}</b><small>Open spots</small></div>
+          <div class="stat"><b class:hot={room <= 0}>{spotsStat(needs.open).n}</b><small>{spotsStat(needs.open).label}</small></div>
           <div class="stat"><b>{weeksLeft}</b><small>{weeksLeft === 1 ? 'Week left' : 'Weeks left'}</small></div>
         </div>
         {#if !recruitingOpen}<p class="hint">Recruiting is closed until next season.</p>{/if}
         {#if classPlan}
           <div class="classplan">
             <div><span class="eyebrow">Class plan</span>
-              <span class="small">{classPlan.commits} committed · {classPlan.live} live offer{classPlan.live === 1 ? '' : 's'}{classPlan.top3 ? ` (${classPlan.top3} in a top 3)` : ''} · {classPlan.open} open spot{classPlan.open === 1 ? '' : 's'}</span></div>
+              <span class="small">{classPlan.commits} committed · {classPlan.live} live offer{classPlan.live === 1 ? '' : 's'}{classPlan.top3 ? ` (${classPlan.top3} in a top 3)` : ''} · {classPlan.open < 0 ? `${-classPlan.open} oversigned (up to ${G.OVERSIGN_MAX})` : `${classPlan.open} open spot${classPlan.open === 1 ? '' : 's'}`}</span></div>
             {#if classPlan.short.length}
               <div class="shortlist">
                 {#each classPlan.short as x}
@@ -1246,7 +1269,7 @@
             <div class="stat"><b>{portal.points}<small>/{G.PORTAL_POINTS}</small></b><small>Portal points</small><span class="meter"><i style="width:{portal.points / G.PORTAL_POINTS * 100}%"></i></span></div>
             <div class="stat"><b>{G.portalOffers(g)}<small>/{G.MAX_PORTAL_OFFERS}</small></b><small>Open offers</small><span class="meter"><i style="width:{G.portalOffers(g) / G.MAX_PORTAL_OFFERS * 100}%"></i></span></div>
             <div class="stat"><b>{G.portalSigned(g)}<small>/{G.MAX_TRANSFERS}</small></b><small>Transfers</small></div>
-            <div class="stat"><b class:hot={needs.open <= 0}>{needs.open}</b><small>Open spots</small></div>
+            <div class="stat"><b class:hot={room <= 0}>{spotsStat(needs.open).n}</b><small>{spotsStat(needs.open).label}</small></div>
             <div class="stat"><b>{myEntries.filter(e => e.to !== g!.user).length}</b><small>Yours leaving</small></div>
           </div>
           <p class="hint">Points don't refill. The portal closes on signing day: anyone you haven't signed goes to his top rival, and that includes your own players unless you win them back.</p>
@@ -1732,9 +1755,9 @@
                 <span class="grow"></span>{@render badge(G.team(g, x.winner), 'sm')}</li>
             {/each}
           </ul>
-          {#if needs && needs.open > 0 && late.length}
+          {#if needs && room > 0 && late.length}
             <div class="latesign">
-              <h3>Late signing period <small class="muted">{needs.open} open spot{needs.open === 1 ? '' : 's'}</small></h3>
+              <h3>Late signing period <small class="muted">{needs.open > 0 ? `${needs.open} open spot${needs.open === 1 ? '' : 's'}` : `${room} more over the limit`}</small></h3>
               <p class="muted small">These {G.LATE_MAX_STARS}★-and-under recruits are still unsigned. Pick any of them and they join your class. Positions you're short at come first.</p>
               <ul class="sdlist">
                 {#each late.slice(0, 12) as r (r.id)}
@@ -1770,7 +1793,7 @@
           {#if sdPhase === 'result'}
             <p class="sdresult" class:good={x.winner === g.user}>
               {#if x.winner === g.user}🎉 He's coming to {G.team(g, x.winner).school}!
-              {:else if x.noRoom}He wanted you, but you had no roster spot. He picks {G.team(g, x.winner).school}.
+              {:else if x.noRoom}He wanted you, but you were already {G.OVERSIGN_MAX} over your roster spots. He picks {G.team(g, x.winner).school}.
               {:else}He picks {G.team(g, x.winner).school}.{/if}
             </p>
             <button class="btn primary block" onclick={() => (sdPhase = 'pending')}>{done ? 'See the results' : 'Next recruit'}</button>
@@ -1812,8 +1835,8 @@
             <div class="small muted">{r.ad.fired ? 'You have been fired.' : r.ad.strikes ? `Hot seat: ${r.ad.strikes} of ${G.AD_STRIKES} strikes.` : 'Your job is safe.'}</div>
           </div>
         {/if}
-        {#if r.cut.length}<p class="muted small">Cut to get down to {G.ROSTER_MAX}: {r.cut.join(', ')}</p>{/if}
-        <button class="btn primary block" onclick={() => (g!.report = null)}>{g.fired ? 'See job offers' : `Start the ${g.year} season`}</button>
+        {#if r.over && over}<p class="hint">You have {me.roster.length} players for {G.ROSTER_MAX} spots. Cut {over} on My Team before week 1.</p>{/if}
+        <button class="btn primary block" onclick={() => { g!.report = null; if (over && !g!.fired) tab = 'team' }}>{g.fired ? 'See job offers' : over ? 'Finalize your roster' : `Start the ${g.year} season`}</button>
       </div>
     </div>
   {:else if g.fired}

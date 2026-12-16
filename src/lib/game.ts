@@ -35,8 +35,8 @@ export interface Game {
   hs?: number; as?: number; played: boolean
   /** Only for your games: how you subbed, the lead you set for Rotate, and the share of drives your backups played. */
   sub?: Rotation; subAt?: number; rotation?: number
-  /** Only for your games: the drive log, both game plans and the player of the game. */
-  log?: Drive[]; plan?: Plan; oppPlan?: Plan; potg?: string
+  /** Only for your games: the drive log, both game plans and your offensive and defensive players of the game. */
+  log?: Drive[]; plan?: Plan; oppPlan?: Plan; potg?: string; dpotg?: string
   /** The week's Saturday Spotlight game. */
   spotlight?: boolean
   /** Bowl games: index into BOWLS. */
@@ -76,7 +76,9 @@ export interface RecruitSchool { id: number; pts: number; pace: number }
 export type RecruitStage = 'open' | 'top10' | 'top3'
 export interface SeasonReport {
   year: number; record: string; finish: string; prestigeBefore: number; prestigeAfter: number
-  graduated: string[]; signed: string[]; cut: string[]; walkOns: number; bigJumps: string[]
+  graduated: string[]; signed: string[]; walkOns: number; bigJumps: string[]
+  /** How far over ROSTER_MAX you came out of signing day. You cut down before week 1. */
+  over?: number
   transfersIn?: string[]; transfersOut?: string[]
   ad?: { met: number; total: number; strikes: number; fired: boolean; lines: string[] }
   drafted?: string[]; boosters?: number
@@ -287,6 +289,8 @@ export const POSITIONS: Pos[] = ['QB', 'RB', 'TE', 'WR', 'DL', 'LB', 'DB', 'K']
 export const STARTERS: Record<Pos, number> = { QB: 1, RB: 1, TE: 1, WR: 2, DL: 2, LB: 2, DB: 2, K: 1 }
 export const GROUP: Record<Pos, number> = { QB: 2, RB: 2, TE: 2, WR: 4, DL: 4, LB: 4, DB: 4, K: 2 }
 export const ROSTER_MAX = 20
+/** You can sign this many past your open roster spots, then cut down to ROSTER_MAX before week 1. */
+export const OVERSIGN_MAX = 5
 export const BENCH_MAX = 8
 const AI_BENCH: Pos[] = ['QB', 'RB', 'WR', 'WR', 'DL', 'DL', 'LB', 'DB']
 export const POINTS_PER_WEEK = 100
@@ -946,19 +950,50 @@ function playGame(A: Side, B: Side, homeAdv: number, wantLog: boolean, weather: 
   dd.forEach((d, i) => { if (share[i] > 0) for (const pos of POSITIONS) for (const pl of d[pos].backups.slice(0, STARTERS[pos])) st(pl)!.g++ })
   return { hs: score[0], as: score[1], log, credit, share }
 }
-/** Best player of a side by touchdowns, turnovers forced, sacks and kicks. */
-function playerOfGame(team: Team, credit: ReturnType<typeof playGame>['credit']) {
-  let best: Player | null = null, top = 0, line = ''
-  for (const [pl, c] of credit) {
-    if (!team.roster.includes(pl)) continue
-    const v = c.td * 6 + c.pass * 4 + c.turn * 5 + c.sack * 2 + c.fg * 2
-    if (v <= top) continue
-    top = v; best = pl
-    const bits = [c.pass && `${c.pass} TD pass${c.pass > 1 ? 'es' : ''}`, c.td && `${c.td} TD${c.td > 1 ? 's' : ''}`,
-      c.turn && `${c.turn} takeaway${c.turn > 1 ? 's' : ''}`, c.sack && `${c.sack} sack${c.sack > 1 ? 's' : ''}`, c.fg && `${c.fg} FG`].filter(Boolean)
-    line = bits.join(', ')
+/** Kickers count as offense for player of the game. */
+const POTG_OFF: Pos[] = ['QB', 'RB', 'TE', 'WR', 'K'], POTG_DEF: Pos[] = ['DL', 'LB', 'DB']
+/** OVR each player of the game gains (never past his potential). */
+export const POTG_LEVEL = 1
+type GameStats = Map<number, Stats>
+/** Copies a roster's season stats so the game's own numbers can be worked out after it's played. */
+const statSnapshot = (team: Team): GameStats => new Map(team.roster.map(p => [p.id, { ...(st(p)!) }]))
+/**
+ * Your offensive and defensive players of the game. Offense counts touchdowns, TD passes, field goals and yards;
+ * defense counts takeaways and sacks, and on a quiet day it goes to the best defensive starter.
+ * Each one levels up by POTG_LEVEL.
+ */
+function playersOfGame(team: Team, credit: ReturnType<typeof playGame>['credit'], before: GameStats) {
+  const d = depth(team)
+  const pick1 = (side: Pos[], score: (p: Player) => number) => {
+    let best: Player | null = null, top = 0
+    for (const p of team.roster) { if (!side.includes(p.pos)) continue; const v = score(p); if (v > top) { top = v; best = p } }
+    return best ?? side.flatMap(pos => d[pos].starters).sort((a, b) => b.ovr - a.ovr)[0] ?? null
   }
-  return best ? `${best.pos} ${best.first} ${best.last}: ${line}` : undefined
+  const yds = (p: Player) => {
+    const a = st(p)!, b = before.get(p.id)
+    return { pass: a.passYds - (b?.passYds ?? 0), rush: a.rushYds - (b?.rushYds ?? 0), rec: a.recYds - (b?.recYds ?? 0) }
+  }
+  const off = pick1(POTG_OFF, p => {
+    const c = credit.get(p), y = yds(p)
+    return (c ? c.td * 6 + c.pass * 4 + c.fg * 2 : 0) + (y.pass + y.rush + y.rec) / 25
+  })
+  const def = pick1(POTG_DEF, p => { const c = credit.get(p); return c ? c.turn * 5 + c.sack * 3 : 0 })
+  const award = (p: Player | null, bits: (string | false | 0)[], quiet: string) => {
+    if (!p) return undefined
+    const was = p.ovr
+    addGrowth(p, POTG_LEVEL)
+    const up = Math.round(p.ovr) - Math.round(was)
+    const line = bits.filter(Boolean).join(', ') || quiet
+    return `${p.pos} ${p.first} ${p.last}: ${line}${up > 0 ? ` · levels up to ${Math.round(p.ovr)} OVR` : ' · already at his ceiling'}`
+  }
+  const oc = off ? credit.get(off) : undefined, oy = off ? yds(off) : { pass: 0, rush: 0, rec: 0 }
+  const dc = def ? credit.get(def) : undefined
+  const n = (k: number, one: string, many = one + 's') => k > 0 && `${k} ${k > 1 ? many : one}`
+  return {
+    off: award(off, [oy.pass > 0 && `${oy.pass} pass yds`, oy.rush > 0 && `${oy.rush} rush yds`, oy.rec > 0 && `${oy.rec} rec yds`,
+      n(oc?.pass ?? 0, 'TD pass', 'TD passes'), n(oc?.td ?? 0, 'TD'), n(oc?.fg ?? 0, 'FG')], 'led the offense'),
+    def: award(def, [n(dc?.turn ?? 0, 'takeaway'), n(dc?.sack ?? 0, 'sack')], 'anchored the defense'),
+  }
 }
 /** Growth for a backup who plays the whole game. Half a game (the 2nd half) gives 0.6. */
 const BENCH_GROWTH = 1.2
@@ -1004,7 +1039,7 @@ export const label = (t: Team) => `${t.school}`
 export function userNextGame(g: State) { return g.schedule.find(x => !x.played && (x.home === g.user || x.away === g.user) && x.week === g.week) }
 
 export function simWeek(g: State) {
-  if (g.phase !== 'season') return
+  if (g.phase !== 'season' || overRoster(g) > 0) return
   ensureProgram(g)
   const before = rankAt(g, lastPlayedWeek(g))
   const rankBefore = before.find(r => r.team.id === g.user)!.rank
@@ -1039,6 +1074,7 @@ export function simWeek(g: State) {
       const dog = teamRatings(h).ovr < teamRatings(a).ovr ? hBoost : aBoost
       dog.off += RIVAL_UNDERDOG; dog.def += RIVAL_UNDERDOG
     }
+    const before = isUser ? statSnapshot(userHome ? h : a) : null
     const res = playGame({ team: h, sub: hSub, boost: hBoost, plan: hp }, { team: a, sub: aSub, boost: aBoost, plan: ap }, homeAdv, isUser, weather)
     const hs = res.hs, as = res.as
     gm.hs = hs; gm.as = as; gm.played = true
@@ -1047,7 +1083,10 @@ export function simWeek(g: State) {
     if (isUser) gm.rotation = userHome ? hb : ab
     if (isUser) {
       gm.log = res.log; gm.plan = { ...myPlan }; gm.oppPlan = userHome ? ap : hp
-      gm.potg = playerOfGame(userHome ? h : a, res.credit)
+      const pog = playersOfGame(userHome ? h : a, res.credit, before!)
+      gm.potg = pog.off; gm.dpotg = pog.def
+      if (pog.off) log(g, 'award', `Offensive player of the game: ${pog.off}.`)
+      if (pog.def) log(g, 'award', `Defensive player of the game: ${pog.def}.`)
     }
     const hw = hs > as
     if (h.conf >= 0 && !big) { hw ? h.w++ : h.l++ }
@@ -1498,7 +1537,7 @@ function portalCommit(g: State, e: PortalEntry) {
   if (!e.offered || e.interest < e.rival) return ''
   const own = e.from === g.user
   if (!own && portalSigned(g) >= MAX_TRANSFERS) return `He wants to come, but you can only sign ${MAX_TRANSFERS} transfers.`
-  if (!own && rosterNeeds(g).open <= 0) return 'He wants to come, but you have no open roster spots.'
+  if (!own && signRoom(g) <= 0) return `He wants to come, but you're already ${OVERSIGN_MAX} over your open roster spots.`
   e.to = g.user
   g.news.unshift(own ? `${e.p.pos} ${e.p.first} ${e.p.last} is staying!` : `TRANSFER: ${e.p.pos} ${e.p.first} ${e.p.last} (${Math.round(e.p.ovr)}) is coming from ${g.teams[e.from].school}!`)
   return ''
@@ -1573,6 +1612,10 @@ export function rosterNeeds(g: State) {
   }
   return { open: ROSTER_MAX - returning.length - commits.length - incoming.length, need, have, commits: commits.length, transfers: incoming.length }
 }
+/** Commits and transfers you can still add: your open spots plus the oversign allowance. */
+export const signRoom = (g: State) => rosterNeeds(g).open + OVERSIGN_MAX
+/** Players over ROSTER_MAX. You can't play until you cut them. */
+export const overRoster = (g: State) => Math.max(0, g.teams[g.user].roster.length - ROSTER_MAX)
 function prestigeFactor(g: State) { return 0.6 + g.teams[g.user].prestige / 12 }
 /** Average interest one contact or visit adds. The real roll is 80% to 120% of this. */
 export function expectedGain(g: State, r: Recruit, action: 'contact' | 'visit') {
@@ -1610,7 +1653,7 @@ export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' 
   return msg
 }
 function checkCommit(g: State, r: Recruit) {
-  if (r.committed === null && !r.out && r.offered && r.interest >= r.line && rosterNeeds(g).open > 0) {
+  if (r.committed === null && !r.out && r.offered && r.interest >= r.line && signRoom(g) > 0) {
     r.committed = g.user
     log(g, 'commit', `COMMIT: ${'★'.repeat(r.stars)} ${r.pos} ${r.first} ${r.last} committed to you!`)
   }
@@ -1658,16 +1701,29 @@ export function toggleFocus(g: State, id: number) {
 
 // ---------- Offseason ----------
 const posCount = (t: Team, pos: Pos) => t.roster.filter(p => p.pos === pos).length
-function fillRoster(g: State, t: Team, stars: () => number, isUser: boolean, cutLog?: string[]) {
+function fillRoster(g: State, t: Team, stars: () => number, isUser: boolean) {
   let walkOns = 0
   for (const pos of POSITIONS) while (posCount(t, pos) < STARTERS[pos]) { t.roster.push(makePlayer(g, pos, stars(), 1, true)); walkOns++ }
-  while (t.roster.length > ROSTER_MAX) {
-    const c = t.roster.filter(p => posCount(t, p.pos) > STARTERS[p.pos]).sort((a, b) => a.ovr - b.ovr)[0]
-    t.roster.splice(t.roster.indexOf(c), 1)
-    cutLog?.push(`${c.pos} ${c.first} ${c.last} (${Math.round(c.ovr)})`)
-  }
+  while (!isUser && t.roster.length > ROSTER_MAX) cutWorst(t)
   if (!isUser) while (t.roster.length < ROSTER_MAX) { t.roster.push(makePlayer(g, pick(AI_BENCH), stars(), 1, true)); walkOns++ }
   return walkOns
+}
+/** Cuts the lowest-rated player at a position with more than its starters. */
+function cutWorst(t: Team) {
+  const c = t.roster.filter(p => posCount(t, p.pos) > STARTERS[p.pos]).sort((a, b) => a.ovr - b.ovr)[0]
+  t.roster.splice(t.roster.indexOf(c), 1)
+  return c
+}
+/** Finalizing the roster: cuts your lowest-rated players with depth behind them until you're at ROSTER_MAX. */
+export function autoCutRoster(g: State) {
+  const t = g.teams[g.user], cut: string[] = []
+  while (t.roster.length > ROSTER_MAX) {
+    const c = cutWorst(t)
+    g.focus = g.focus.filter(x => x !== c.id)
+    cut.push(`${c.pos} ${c.first} ${c.last}`)
+  }
+  if (cut.length) g.news.unshift(`Cut to get down to ${ROSTER_MAX}: ${cut.join(', ')}.`)
+  return cut
 }
 export function addWalkOn(g: State, pos: Pos) {
   const t = g.teams[g.user]
@@ -1720,7 +1776,7 @@ export interface SigningPick {
   odds: string
   /** You were in the running. */
   mine: boolean
-  /** He'd have picked you but you had no roster spot. */
+  /** He'd have picked you but you were at the oversign limit. */
   noRoom?: boolean
 }
 export interface SigningDay { picks: SigningPick[]; shown: number; buzz?: string }
@@ -1768,8 +1824,8 @@ export function startSigningDay(g: State) {
   const undecided = g.recruits.filter(r => r.committed === null)
   const mine = undecided.filter(r => r.offered && !r.out)
   const others = undecided.filter(r => !mine.includes(r) && r.stars >= 4).sort((a, b) => b.stars - a.stars || b.ovr - a.ovr).slice(0, 4)
-  if (!mine.length && !others.length && (rosterNeeds(g).open <= 0 || !undecided.some(r => r.stars <= LATE_MAX_STARS))) { g.seed = getSeed(); return false }
-  let open = rosterNeeds(g).open
+  if (!mine.length && !others.length && (signRoom(g) <= 0 || !undecided.some(r => r.stars <= LATE_MAX_STARS))) { g.seed = getSeed(); return false }
+  let open = signRoom(g)
   const buzz = postseasonBuzz(g)
   const picks: SigningPick[] = []
   // Smaller names first, building to the biggest.
@@ -1807,7 +1863,7 @@ export function latePool(g: State) {
 export function signLate(g: State, id: number) {
   const r = g.recruits.find(x => x.id === id)
   if (!g.signing || !r || r.committed !== null || r.stars > LATE_MAX_STARS) return 'He is not available.'
-  if (rosterNeeds(g).open <= 0) return 'No open roster spots.'
+  if (signRoom(g) <= 0) return `You're already ${OVERSIGN_MAX} over your open roster spots.`
   r.committed = g.user
   g.news.unshift(`Late signing: ${'★'.repeat(r.stars)} ${r.pos} ${r.first} ${r.last} joined your class.`)
   return `Signed ${r.first} ${r.last}.`
@@ -1843,7 +1899,7 @@ export function advanceOffseason(g: State) {
   const me = g.teams[g.user]
   const report: SeasonReport = {
     year: g.year, record: `${me.w}-${me.l}`, finish: finishLabel(g, me), prestigeBefore: me.prestige, prestigeAfter: 0,
-    graduated: [], signed: [], cut: [], walkOns: 0, bigJumps: [],
+    graduated: [], signed: [], walkOns: 0, bigJumps: [],
   }
   g.history.unshift({ year: g.year, record: report.record, finish: report.finish, prestige: Math.round(me.prestige * 10) / 10 })
   ensureProgram(g)
@@ -1907,7 +1963,7 @@ export function advanceOffseason(g: State) {
   }
   for (const t of g.teams) {
     for (const p of t.roster) p.inj = 0
-    const w = fillRoster(g, t, () => starsForPrestige(t.prestige), t.id === g.user, t.id === g.user ? report.cut : undefined)
+    const w = fillRoster(g, t, () => starsForPrestige(t.prestige), t.id === g.user)
     if (t.id === g.user) report.walkOns = w
   }
   // reset season
@@ -1924,6 +1980,7 @@ export function advanceOffseason(g: State) {
     g.fired = { offers: offers.length ? offers : [g.teams.filter(t => t.id !== g.user).sort((a, b) => a.prestige - b.prestige)[0].id] }
   }
   g.points = weeklyPoints(g)
+  if (!fired && overRoster(g)) report.over = overRoster(g)
   g.report = report
   g.portal = null
   g.news = [`The ${g.year} season begins. Prestige is now ${me.prestige.toFixed(1)}.`, ...g.news].slice(0, 60)
@@ -2253,6 +2310,7 @@ export function takeJob(g: State, id: number) {
   if (!g.fired?.offers.includes(id)) return
   const old = g.teams[g.user]
   g.user = id
+  while (old.roster.length > ROSTER_MAX) cutWorst(old)
   g.fired = null; g.focus = []; g.rotation = 'starters'; g.portal = null
   setSeed(g.seed)
   g.staff = ROLE_LIST.map(r => makeCoach(g, r, 1))
