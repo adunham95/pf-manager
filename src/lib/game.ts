@@ -13,6 +13,8 @@ export interface Player {
   stats?: Stats
   /** Trophies he has won, e.g. "Golden Helmet 2027". */
   awards?: string[]
+  /** He has used his redshirt: a season of REDSHIRT_GAMES or fewer games that didn't cost him a year. */
+  rs?: boolean
 }
 export interface Stats { g: number; passYds: number; passTd: number; int: number; rushYds: number; rushTd: number; recYds: number; recTd: number; sacks: number; tkw: number; fg: number }
 export interface Team {
@@ -79,6 +81,10 @@ export interface SeasonReport {
   graduated: string[]; signed: string[]; walkOns: number; bigJumps: string[]
   /** How far over ROSTER_MAX you came out of signing day. You cut down before week 1. */
   over?: number
+  /** Your players who redshirted and keep a year. */
+  redshirts?: string[]
+  /** Your offseason development plan: who worked on what and how much he grew. */
+  plan?: string[]
   transfersIn?: string[]; transfersOut?: string[]
   ad?: { met: number; total: number; strikes: number; fired: boolean; lines: string[] }
   drafted?: string[]; boosters?: number
@@ -131,6 +137,13 @@ export interface State {
   rivalries?: Rivalry[]
   /** Head coaching offers for your coordinators, open until signing day. */
   poach?: PoachOffer[]
+  /** This year's spring game and training camp, played before week 1. */
+  preseason?: Preseason | null
+}
+export interface Preseason {
+  year: number
+  spring?: { score: [number, number]; lines: string[] }
+  camp?: { focus: Pos[]; lines: string[] }
 }
 
 // ---------- Skills ----------
@@ -194,6 +207,8 @@ function ensureSkills(g: State) {
 export const trainingSkill = (g: State, id: number) => g.focus.includes(id) ? (g.focusSkill?.[id] ?? 0) : null
 /** Puts a player in training on one skill, or switches his skill. Training the same skill again stops it. */
 export function setTraining(g: State, id: number, skill: number) {
+  const p = g.teams[g.user].roster.find(x => x.id === id)
+  if (g.phase === 'offseason' && p && graduating(g, p) && !g.focus.includes(id)) return `${p.first} ${p.last} is graduating.`
   if (g.focus.includes(id)) {
     if ((g.focusSkill?.[id] ?? 0) === skill) { toggleFocus(g, id); return '' }
   } else if (g.focus.length >= MAX_FOCUS) return `Only ${MAX_FOCUS} players can train at a time.`
@@ -289,6 +304,16 @@ export const POSITIONS: Pos[] = ['QB', 'RB', 'TE', 'WR', 'DL', 'LB', 'DB', 'K']
 export const STARTERS: Record<Pos, number> = { QB: 1, RB: 1, TE: 1, WR: 2, DL: 2, LB: 2, DB: 2, K: 1 }
 export const GROUP: Record<Pos, number> = { QB: 2, RB: 2, TE: 2, WR: 4, DL: 4, LB: 4, DB: 4, K: 2 }
 export const ROSTER_MAX = 20
+/** A player who plays this many games or fewer in a season keeps a year of eligibility, once. */
+export const REDSHIRT_GAMES = 4
+export const gamesPlayed = (p: Player) => p.stats?.g ?? 0
+/** He can still redshirt this season: hasn't used it and hasn't played past REDSHIRT_GAMES. */
+export const canRedshirt = (p: Player) => !p.rs && gamesPlayed(p) <= REDSHIRT_GAMES
+/** After the season: he redshirts, so a senior comes back instead of graduating. */
+const redshirts = (g: State, p: Player) => g.phase === 'offseason' && canRedshirt(p)
+/** Leaves after this season: a senior who can't redshirt. */
+export const graduating = (g: State, p: Player) => p.year >= 4 && !redshirts(g, p)
+export const yearLabel = (p: Player) => `${p.rs ? 'RS ' : ''}${YEARS[p.year]}`
 /** You can sign this many past your open roster spots, then cut down to ROSTER_MAX before week 1. */
 export const OVERSIGN_MAX = 5
 export const BENCH_MAX = 8
@@ -1578,8 +1603,8 @@ export function rosterOutlook(g: State): PositionOutlook[] {
   const incoming = portalIncoming(g)
   return POSITIONS.map(pos => {
     const mine = t.roster.filter(p => p.pos === pos && !leaving.has(p.id))
-    const seniors = mine.filter(p => p.year >= 4)
-    const returningPlayers = mine.filter(p => p.year < 4)
+    const seniors = mine.filter(p => graduating(g, p))
+    const returningPlayers = mine.filter(p => !graduating(g, p))
     const earlyRisk = returningPlayers.filter(p => p.year === 3 && p.ovr >= EARLY_OVR)
     const c = commits.filter(r => r.pos === pos).length, tr = incoming.filter(p => p.pos === pos).length
     const have = returningPlayers.length + c + tr, need = STARTERS[pos]
@@ -1602,7 +1627,7 @@ export function portalRivalHint(e: PortalEntry) {
 export function rosterNeeds(g: State) {
   const t = g.teams[g.user]
   const leaving = portalLeaving(g)
-  const returning = t.roster.filter(p => p.year < 4 && !leaving.has(p.id))
+  const returning = t.roster.filter(p => !graduating(g, p) && !leaving.has(p.id))
   const commits = g.recruits.filter(r => r.committed === g.user)
   const incoming = portalIncoming(g)
   const need: Record<Pos, number> = {} as any, have: Record<Pos, number> = {} as any
@@ -1724,6 +1749,77 @@ export function autoCutRoster(g: State) {
   }
   if (cut.length) g.news.unshift(`Cut to get down to ${ROSTER_MAX}: ${cut.join(', ')}.`)
   return cut
+}
+// ---------- Preseason: spring game and training camp ----------
+/** Offseason growth for players in your development plan, all into the skill they work on. */
+export const DEV_PLAN_MULT = 1.5
+/** Spring game: growth for everyone who doesn't start, and the extra for the standouts. */
+const SPRING_GROWTH = 0.8, SPRING_STANDOUT = 2, SPRING_STANDOUTS = 2
+/** Training camp: growth for everyone, and for the position groups you focus on. */
+const CAMP_GROWTH = 0.5, CAMP_FOCUS_GROWTH = 1.5
+export const CAMP_FOCUS = 2
+/** A backup this close to the starter (OVR) battles him for the job in camp. Winning adds BATTLE_BONUS. */
+export const BATTLE_GAP = 3
+const BATTLE_BONUS = 1
+/** Before your first game of the season. */
+export const isPreseason = (g: State) => g.phase === 'season' && g.week === 1 && userGamesPlayed(g) === 0
+const preseasonOf = (g: State) => (g.preseason?.year === g.year ? g.preseason : (g.preseason = { year: g.year }))
+export const springDone = (g: State) => g.preseason?.year === g.year && !!g.preseason.spring
+export const campDone = (g: State) => g.preseason?.year === g.year && !!g.preseason.camp
+const who = (p: Player) => `${p.pos} ${p.first} ${p.last}`
+/** The spring game: your backups get real reps and a couple of them stand out. */
+export function playSpringGame(g: State) {
+  if (!isPreseason(g)) return 'The spring game is before week 1.'
+  if (springDone(g)) return 'You already played the spring game.'
+  setSeed(g.seed)
+  const t = g.teams[g.user], d = depth(t)
+  const starters = new Set(POSITIONS.flatMap(pos => d[pos].starters.map(p => p.id)))
+  const bench = t.roster.filter(p => !starters.has(p.id))
+  const lines: string[] = []
+  const before = new Map(bench.map(p => [p.id, p.ovr]))
+  for (const p of bench) grow(p, SPRING_GROWTH * devBoost(g, p))
+  const standouts = bench.filter(p => p.ovr < p.pot)
+    .map(p => ({ p, v: (p.pot - p.ovr) * DEV_MULT[p.dev] * (0.5 + rnd()) })).sort((a, b) => b.v - a.v).slice(0, SPRING_STANDOUTS).map(x => x.p)
+  for (const p of standouts) addGrowth(p, SPRING_STANDOUT)
+  for (const p of standouts) lines.push(`Standout: ${who(p)} (${Math.round(before.get(p.id)!)} → ${Math.round(p.ovr)})`)
+  const grew = bench.filter(p => !standouts.includes(p) && Math.round(p.ovr) > Math.round(before.get(p.id)!))
+  if (grew.length) lines.push(`Also improved: ${grew.map(p => `${p.pos} ${p.last} +${Math.round(p.ovr) - Math.round(before.get(p.id)!)}`).join(', ')}`)
+  if (!bench.length) lines.push('No backups to give reps to.')
+  g.fans = clamp(fansOf(g) + 2, 0, 100)
+  const score: [number, number] = [ri(10, 35), ri(7, 31)]
+  preseasonOf(g).spring = { score, lines }
+  g.news.unshift(`Spring game: Blue ${score[0]}, White ${score[1]}.${standouts.length ? ` ${standouts.map(p => `${p.pos} ${p.last}`).join(' and ')} stood out.` : ''}`)
+  g.seed = getSeed()
+  return ''
+}
+/** Training camp: everyone grows, focus groups grow more, and close starter battles get settled. */
+export function runCamp(g: State, focus: Pos[]) {
+  if (!isPreseason(g)) return 'Training camp is before week 1.'
+  if (campDone(g)) return 'Camp is already over.'
+  if (focus.length > CAMP_FOCUS) return `Pick up to ${CAMP_FOCUS} position groups.`
+  setSeed(g.seed)
+  const t = g.teams[g.user], lines: string[] = []
+  for (const p of t.roster) {
+    if (p.inj) continue
+    const base = focus.includes(p.pos) ? CAMP_FOCUS_GROWTH : CAMP_GROWTH
+    grow(p, base * (p.trait === 'Gym rat' ? 2 : 1) * devBoost(g, p))
+  }
+  // Position battles: the weakest starter against the best backup, if he's close.
+  const d = depth(t)
+  for (const pos of POSITIONS) {
+    const s = [...d[pos].starters].sort((a, b) => a.ovr - b.ovr)[0], b = d[pos].backups.find(p => !p.inj)
+    if (!s || !b || s.ovr - b.ovr > BATTLE_GAP) continue
+    const bWins = rnd() < clamp(0.5 - (s.ovr - b.ovr) * 0.08, 0.2, 0.7)
+    addGrowth(bWins ? b : s, BATTLE_BONUS)
+    if (bWins) { for (const p of d[pos].starters) p.lock = true; s.lock = false; b.lock = true }
+    lines.push(bWins ? `${pos} battle: ${b.first} ${b.last} beat out ${s.first} ${s.last} for the job.` : `${pos} battle: ${s.first} ${s.last} held off ${b.first} ${b.last}.`)
+  }
+  if (!lines.length) lines.push('No close position battles. Every starter kept his job.')
+  if (focus.length) lines.unshift(`Extra work for ${focus.join(' and ')}.`)
+  preseasonOf(g).camp = { focus: [...focus], lines }
+  g.news.unshift(`Training camp is over.${lines.some(l => l.includes('beat out')) ? ' New starters won jobs.' : ''}`)
+  g.seed = getSeed()
+  return ''
 }
 export function addWalkOn(g: State, pos: Pos) {
   const t = g.teams[g.user]
@@ -1938,19 +2034,27 @@ export function advanceOffseason(g: State) {
   g.fans = clamp(Math.round(fansBefore + (baseline - fansBefore) * 0.3 + (me.confChamp ? 5 : 0) + (me.champ ? 10 : 0)), 0, 100)
   resolvePortal(g, report)
   // graduation and progression
+  report.redshirts = []; report.plan = []
   for (const t of g.teams) {
-    const grads = t.roster.filter(p => p.year >= 4)
-    if (t.id === g.user) report.graduated = grads.map(p => `${p.pos} ${p.first} ${p.last} (${Math.round(p.ovr)})`)
-    t.roster = t.roster.filter(p => p.year < 4)
+    const mineT = t.id === g.user
+    const grads = t.roster.filter(p => graduating(g, p))
+    if (mineT) report.graduated = grads.map(p => `${p.pos} ${p.first} ${p.last} (${Math.round(p.ovr)})`)
+    t.roster = t.roster.filter(p => !graduating(g, p))
     for (const p of t.roster) {
       const before = p.ovr
+      const rs = canRedshirt(p)
       // Starters already grew during the season, so the offseason bonus for snaps is smaller than it was.
       const snapBonus = Math.min(2, p.snaps / 360)
       const mult = t.id === g.user ? devBoost(g, p) : 1
       const next = Math.min(p.pot, Math.round(p.ovr + (p.pot - p.ovr) * 0.28 * DEV_MULT[p.dev] * mult + snapBonus + ri(0, 2) + (p.trait === 'Gym rat' ? 1 : 0)))
-      addGrowth(p, next - p.ovr)
-      p.year++; p.snaps = 0; p.stats = undefined
-      if (t.id === g.user && p.ovr - before >= 8) report.bigJumps.push(`${p.pos} ${p.first} ${p.last} +${Math.round(p.ovr - before)} (now ${p.ovr})`)
+      // Your offseason plan: more growth, all of it into the skill he works on.
+      const plan = mineT && g.focus.includes(p.id) ? g.focusSkill?.[p.id] ?? 0 : undefined
+      addGrowth(p, (next - p.ovr) * (plan === undefined ? 1 : DEV_PLAN_MULT), plan)
+      if (plan !== undefined) report.plan.push(`${p.pos} ${p.first} ${p.last}: ${SKILLS[p.pos][plan].toLowerCase()}, ${Math.round(p.ovr - before) > 0 ? `+${Math.round(p.ovr - before)} (now ${Math.round(p.ovr)})` : 'already at his potential'}`)
+      if (rs) { p.rs = true; if (mineT) report.redshirts.push(`${p.pos} ${p.first} ${p.last} (${YEARS[p.year]}, ${gamesPlayed(p)} game${gamesPlayed(p) === 1 ? '' : 's'})`) }
+      else p.year++
+      p.snaps = 0; p.stats = undefined
+      if (mineT && p.ovr - before >= 8) report.bigJumps.push(`${p.pos} ${p.first} ${p.last} +${Math.round(p.ovr - before)} (now ${p.ovr})`)
     }
   }
   // signing day
@@ -1968,7 +2072,7 @@ export function advanceOffseason(g: State) {
   }
   // reset season
   for (const t of g.teams) { t.w = t.l = t.cw = t.cl = 0; t.confChamp = t.playoff = t.champ = t.helmet = false; t.bowl = undefined }
-  g.year++; g.week = 1; g.phase = 'season'; g.champion = null; g.focus = []; g.focusSkill = {}; g.rotation = 'starters'
+  g.year++; g.week = 1; g.phase = 'season'; g.champion = null; g.preseason = null; g.focus = []; g.focusSkill = {}; g.rotation = 'starters'
   g.schedule = makeSchedule(g)
   g.recruits = makeRecruits(g)
   const staffNews = settleStaff(g)

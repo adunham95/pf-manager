@@ -136,6 +136,18 @@
   const over = $derived(g ? G.overRoster(g) : 0)
   /** Open spots, or how far you've oversigned. */
   const spotsStat = (open: number) => open < 0 ? { n: `+${-open}`, label: 'Oversigned' } : { n: `${open}`, label: 'Open spots' }
+  const preseason = $derived(!!g && G.isPreseason(g))
+  const springDone = $derived(!!g && G.springDone(g))
+  const campDone = $derived(!!g && G.campDone(g))
+  const pre = $derived(g?.preseason?.year === g?.year ? g?.preseason : null)
+  let campFocus = $state<Pos[]>([])
+  function toggleCamp(pos: Pos) {
+    campFocus = campFocus.includes(pos) ? campFocus.filter(x => x !== pos) : campFocus.length < G.CAMP_FOCUS ? [...campFocus, pos] : campFocus
+  }
+  function spring() { if (g) flash(G.playSpringGame(g) || 'Spring game is in the books.') }
+  function camp() { if (g) { flash(G.runCamp(g, campFocus) || 'Training camp is over.'); campFocus = [] } }
+  /** In the offseason, training slots are the offseason development plan. */
+  const offPlan = $derived(g?.phase === 'offseason')
   function autoCut() { if (g) { const c = G.autoCutRoster(g); flash(c.length ? `Cut ${c.length}: ${c.join(', ')}.` : 'Your roster is already set.') } }
   const ranks = $derived(g ? G.rankings(g) : [])
   const rankOf = $derived(new Map(ranks.map(r => [r.team.id, r.rank])))
@@ -314,7 +326,10 @@
       if (g.points >= G.COST.contact) out.push({ icon: '🎯', title: `${g.points} recruiting points left`, sub: `${offers}/${G.MAX_OFFERS} offers out · ${needs.commits} committed · they don't carry over.`, tab: 'recruits' })
     }
     if (hurtStarters.length) out.push({ icon: '✚', title: `${hurtStarters.length} starter${hurtStarters.length > 1 ? 's' : ''} hurt`, sub: hurtStarters.map(p => `${p.pos} ${p.last} (${p.inj} wk)`).join(', '), tab: 'team' })
+    if (preseason && !springDone) out.push({ icon: '🌱', title: 'Play the spring game', sub: 'Your backups get real reps, and a couple of them stand out.', tab: 'team' })
+    if (preseason && !campDone) out.push({ icon: '⛺', title: 'Run training camp', sub: `Everyone grows, ${G.CAMP_FOCUS} groups get extra work, and close starter battles get settled.`, tab: 'team' })
     if (g.phase === 'season' && g.focus.length < G.MAX_FOCUS) out.push({ icon: '💪', title: 'Open training slots', sub: `${G.MAX_FOCUS - g.focus.length} of ${G.MAX_FOCUS} free. Pick players to develop.`, tab: 'team' })
+    if (g.phase === 'offseason' && g.focus.length < G.MAX_FOCUS) out.push({ icon: '📈', title: 'Set your offseason plan', sub: `${G.MAX_FOCUS - g.focus.length} of ${G.MAX_FOCUS} slots open. Planned players grow ${Math.round((G.DEV_PLAN_MULT - 1) * 100)}% more, all into one skill.`, tab: 'team' })
     if (atRisk) out.push({ icon: '😠', title: `${atRisk} unhappy player${atRisk > 1 ? 's' : ''}`, sub: 'Not getting the snaps they expected. They may enter the portal.', tab: 'portal' })
     if (portal) out.push({ icon: '🔁', title: 'Transfer portal is open', sub: `${portal.points} points left · ${myEntries.length} of your players in it.`, tab: 'portal', urgent: myEntries.length > 0 })
     if (g.poach?.length) out.push({ icon: '📋', title: 'Coordinator offer to answer', sub: 'Match it or let him go before signing day.', tab: 'program', urgent: true })
@@ -490,11 +505,11 @@
     <Face id={p.id} color={me?.color ?? '#7c8799'} year={p.year} />
     <span class="who">
       <span class="pname">{p.first[0]}. {p.last} {#if p.lock}<span class="tag">Set</span>{/if}</span>
-      <span class="psub">{G.YEARS[p.year]} · <span class="dev {p.dev}">{p.dev} dev</span>{#if p.trait}{' · '}<span class="trait" class:bad={!G.TRAITS[p.trait].good}>{p.trait}</span>{/if} · {p.snaps} snaps{#if p.walkOn} · walk-on{/if}</span>
+      <span class="psub">{G.yearLabel(p)} · <span class="dev {p.dev}">{p.dev} dev</span>{#if p.trait}{' · '}<span class="trait" class:bad={!G.TRAITS[p.trait].good}>{p.trait}</span>{/if} · {p.snaps} snaps{#if p.walkOn} · walk-on{/if}</span>
     </span>
     <span class="tags">
       {#if p.inj}<span class="tag out">Out {p.inj}w</span>{/if}
-      {#if g?.focus.includes(p.id)}<span class="tag train">Training {trainName(p)?.toLowerCase()}</span>{/if}
+      {#if g?.focus.includes(p.id)}<span class="tag train">{offPlan ? 'Plan' : 'Training'}: {trainName(p)?.toLowerCase()}</span>{/if}
       {#if g?.phase === 'season'}
         {@const m = moodOf.get(p.id)}
         {#if m && (m.mood === 'Unhappy' || m.mood === 'Wants out')}<span class="tag mood {m.mood === 'Wants out' ? 'out' : 'low'}" title="Playing {pct(m.share)} of snaps, expects {pct(m.expect)}">{m.mood}</span>{/if}
@@ -658,14 +673,19 @@
       <button class="btn sm" onclick={() => (playerSel = null)} aria-label="Close player card">Close</button>
     </div>
     <div class="cardtags">
-      <span class="tag">{G.YEARS[p.year]}</span>
+      <span class="tag">{G.yearLabel(p)}</span>
       {#each p.awards ?? [] as a}<span class="tag award">🏈 {a}</span>{/each}
       <span class="tag" class:ok={isStarter}>{p.inj ? `Out ${p.inj}w` : isStarter ? 'Starter' : 'Bench'}</span>
       {#if p.walkOn}<span class="tag">Walk-on</span>{/if}
       {#if p.lock}<span class="tag">Locked in lineup</span>{/if}
-      {#if g?.focus.includes(p.id)}<span class="tag train">Training {trainName(p)?.toLowerCase()}</span>{/if}
-      {#if p.year >= 4}<span class="tag">Graduates this year</span>{/if}
+      {#if g?.focus.includes(p.id)}<span class="tag train">{offPlan ? 'Offseason plan' : 'Training'}: {trainName(p)?.toLowerCase()}</span>{/if}
+      {#if g && G.graduating(g, p)}<span class="tag">Graduates this year</span>{/if}
+      {#if p.rs}<span class="tag">Redshirt used</span>{/if}
     </div>
+    {#if g && !p.rs && G.canRedshirt(p)}
+      <p class="muted small">{g.phase === 'offseason' ? `Redshirting: he played ${G.gamesPlayed(p)} game${G.gamesPlayed(p) === 1 ? '' : 's'}, so he keeps this year of eligibility.`
+        : `Redshirt open: ${G.gamesPlayed(p)} of ${G.REDSHIRT_GAMES} games played. Keep him at ${G.REDSHIRT_GAMES} or fewer and he keeps a year of eligibility${p.year >= 4 ? ' and comes back next season' : ''}.`}</p>
+    {/if}
     <div class="rd-ratings">
       <div><b>{Math.round(p.ovr)}</b><small>OVR</small></div>
       <div><b>{G.grade(p.pot)}</b><small>Potential ({p.pot})</small></div>
@@ -674,9 +694,9 @@
     {#if p.trait}{@render traitBox(p.trait)}{/if}
     {#if p.stats?.g}<div class="seasonstats"><span class="muted small">{g?.year} season · {p.stats.g} games</span><b>{G.statLine(p)}</b></div>{/if}
     <div>
-      <div class="race-top small"><span class="muted">Skills · tap one to train it</span><span class="muted small">{g?.focus.length}/{G.MAX_FOCUS} training slots</span></div>
+      <div class="race-top small"><span class="muted">Skills · {offPlan ? 'tap one for his offseason plan' : 'tap one to train it'}</span><span class="muted small">{g?.focus.length}/{G.MAX_FOCUS} {offPlan ? 'plan' : 'training'} slots</span></div>
       {@render skillList(p.pos, G.skillsOf(p), p)}
-      <p class="muted small skillhelp">{p.ovr >= p.pot ? 'He has reached his potential, so training won\'t raise him any more.' : 'Training puts all of his weekly work into one skill. Key skills count most toward OVR, but every skill matters on game day.'}</p>
+      <p class="muted small skillhelp">{p.ovr >= p.pot ? 'He has reached his potential, so training won\'t raise him any more.' : offPlan ? `His offseason growth is ${Math.round((G.DEV_PLAN_MULT - 1) * 100)}% bigger and all goes into this skill.` : 'Training puts all of his weekly work into one skill. Key skills count most toward OVR, but every skill matters on game day.'}</p>
     </div>
     {#if p.year < 4}
       <div class="race">
@@ -700,7 +720,7 @@
         <button class="atile" onclick={() => { swapFrom = p.id; playerSel = null }}><b>Start him</b><small>Pick who he replaces</small></button>
       {/if}
       {#if g?.focus.includes(p.id)}
-        <button class="atile plain" onclick={() => G.toggleFocus(g!, p.id)}><b>Stop training</b><small>Frees a training slot</small></button>
+        <button class="atile plain" onclick={() => G.toggleFocus(g!, p.id)}><b>{offPlan ? 'Take off plan' : 'Stop training'}</b><small>Frees a {offPlan ? 'plan' : 'training'} slot</small></button>
       {/if}
       {#if !isStarter}
         <button class="atile plain danger" onclick={() => release(p.id)}><b>{releaseId === p.id ? 'Click again to cut' : 'Cut'}</b><small>Frees a roster spot</small></button>
@@ -731,7 +751,7 @@
       </div>
     </div>
     {#if needs && needs.need[e.p.pos] > 0 && e.to === null && !own}<div class="tag need">Fills a need at {e.p.pos}</div>{/if}
-    <div class="fromrow">{@render badge(from, 'sm')}<span>{own ? 'Your player' : `From ${from.school}`} · {G.YEARS[e.p.year]} · {e.reason}</span></div>
+    <div class="fromrow">{@render badge(from, 'sm')}<span>{own ? 'Your player' : `From ${from.school}`} · {G.yearLabel(e.p)} · {e.reason}</span></div>
     {#if starts && e.to === null}<div class="tag ok startstag">Would start for you</div>{/if}
     <div class="rd-ratings">
       <div><b>{Math.round(e.p.ovr)}</b><small>OVR</small></div>
@@ -940,7 +960,7 @@
                   <button class="btn" onclick={() => (tab = 'program')}>Program tab</button>
                 </div>
               {/if}
-              <p class="muted">On signing day the portal closes, seniors graduate, players develop and your commits and transfers join the roster.</p>
+              <p class="muted">On signing day the portal closes, seniors graduate, players develop and your commits and transfers join the roster. Players who played {G.REDSHIRT_GAMES} games or fewer redshirt and keep a year. Put up to {G.MAX_FOCUS} players on your offseason plan from My Team for extra growth.</p>
               <button class="btn primary block" onclick={() => { if (!G.startSigningDay(g!)) G.advanceOffseason(g!); sdPhase = 'pending' }}>Go to signing day</button>
             {:else if next && opp && myR && oppR}
               {#if mySpot}
@@ -1118,6 +1138,31 @@
               <button class="btn primary block" onclick={autoCut}>Auto-cut {over} player{over > 1 ? 's' : ''}</button>
             </section>
           {/if}
+          {#if preseason || pre?.spring || pre?.camp}
+            <section class="card">
+              <div class="cardhead"><h3>Preseason</h3></div>
+              <h4>🌱 Spring game</h4>
+              {#if pre?.spring}
+                <p class="small"><b>Blue {pre.spring.score[0]}, White {pre.spring.score[1]}</b></p>
+                <ul class="recap-lines">{#each pre.spring.lines as l}<li>{l}</li>{/each}</ul>
+              {:else if preseason}
+                <p class="muted small">A scrimmage for the fans. Everyone off the starting lineup gets real reps and grows a little, and a couple of them stand out. Play it before you decide who to cut.</p>
+                <button class="btn block" onclick={spring}>Play the spring game</button>
+              {/if}
+              <h4>⛺ Training camp</h4>
+              {#if pre?.camp}
+                <ul class="recap-lines">{#each pre.camp.lines as l}<li>{l}</li>{/each}</ul>
+              {:else if preseason}
+                <p class="muted small">Everyone grows. Pick up to {G.CAMP_FOCUS} position groups for extra work. When a backup is within {G.BATTLE_GAP} OVR of a starter, they battle for the job, and the winner gets +1.</p>
+                <div class="chips">
+                  {#each G.POSITIONS as pos}
+                    <button class="chip" class:on={campFocus.includes(pos)} aria-pressed={campFocus.includes(pos)} onclick={() => toggleCamp(pos)}>{pos}</button>
+                  {/each}
+                </div>
+                <button class="btn primary block" onclick={camp}>Run camp{campFocus.length ? ` (${campFocus.join(', ')})` : ''}</button>
+              {/if}
+            </section>
+          {/if}
         </div>
         <div class="col">
           <section class="card flush">
@@ -1251,7 +1296,7 @@
                 {#each moods as { p, m } (p.id)}
                   <tr>
                     <td><span class="pill {p.pos}">{p.pos}</span></td>
-                    <td><button class="link inline strong" onclick={() => { playerSel = p.id; tab = 'team' }}>{p.first} {p.last}</button> <span class="muted small">{G.YEARS[p.year]}</span><div class="stars">{starStr(p.stars)}</div></td>
+                    <td><button class="link inline strong" onclick={() => { playerSel = p.id; tab = 'team' }}>{p.first} {p.last}</button> <span class="muted small">{G.yearLabel(p)}</span><div class="stars">{starStr(p.stars)}</div></td>
                     <td class="r">{Math.round(p.ovr)}</td>
                     <td class="r">{pct(m.share)}</td>
                     <td class="r">{pct(m.expect)}</td>
@@ -1316,7 +1361,7 @@
                   <Face id={e.p.id} color={from.color} year={e.p.year} size="sm" />
                   <span class="who">
                     <span class="pname">{#if e.followed}<span class="followstar" title="Following">★</span> {/if}{e.p.first} {e.p.last}</span>
-                    <span class="psub"><span class="stars">{starStr(e.p.stars)}</span> · {e.from === g.user ? 'Yours' : from.abbr} · {G.YEARS[e.p.year]}</span>
+                    <span class="psub"><span class="stars">{starStr(e.p.stars)}</span> · {e.from === g.user ? 'Yours' : from.abbr} · {G.yearLabel(e.p)}</span>
                   </span>
                   <span class="rmini">
                     <span class="bar" class:ahead={e.interest >= e.rival}><i style="width:{Math.min(100, e.interest / 1.4)}%"></i></span>
@@ -1390,7 +1435,7 @@
             {#each watch as w (w.p.id)}
               <div class="facility">
                 <span class="pill {w.p.pos}">{w.p.pos}</span>
-                <div class="grow"><b>{w.p.first} {w.p.last}</b> <span class="muted small">{G.YEARS[w.p.year]} · {Math.round(w.p.ovr)} OVR</span>
+                <div class="grow"><b>{w.p.first} {w.p.last}</b> <span class="muted small">{G.yearLabel(w.p)} · {Math.round(w.p.ovr)} OVR</span>
                   {#if w.p.year === 3}<div class="small hot">Junior: {Math.round(G.EARLY_CHANCE * 100)}% chance he leaves early</div>{/if}</div>
                 <span class="rstat lead">Round {w.round} · #{w.pick}</span>
               </div>
@@ -1814,7 +1859,9 @@
         <h2>{r.year} season recap</h2>
         <p>{r.record} · {r.finish} · Prestige {r.prestigeBefore.toFixed(1)} to <b>{r.prestigeAfter.toFixed(1)}</b></p>
         <div class="cols">
-          <div><h4>Graduated</h4>{#each r.graduated as x}<div>{x}</div>{:else}<div class="muted">None</div>{/each}</div>
+          <div><h4>Graduated</h4>{#each r.graduated as x}<div>{x}</div>{:else}<div class="muted">None</div>{/each}
+            {#if r.redshirts?.length}<h4>Redshirted</h4>{#each r.redshirts as x}<div>{x}</div>{/each}{/if}</div>
+          {#if r.plan?.length}<div><h4>Offseason plan</h4>{#each r.plan as x}<div>{x}</div>{/each}</div>{/if}
           <div><h4>Signed</h4>{#each r.signed as x}<div>{x}</div>{:else}<div class="muted">Nobody signed.</div>{/each}
             {#if r.walkOns}<div class="muted">{r.walkOns} walk-on{r.walkOns > 1 ? 's' : ''} filled empty starting spots</div>{/if}</div>
           {#if r.transfersIn?.length || r.transfersOut?.length}

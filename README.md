@@ -78,6 +78,9 @@ Plain functions that mutate one `State` object. The UI keeps that object in a Sv
 - **Golden Helmet Trophy**: `helmetRace()` ranks players by production weighted by team success; `awardHelmet()` hands it out after title week. The winner's school gets prestige, his draft stock rises, and it's listed in History.
 - **Game plan sliders**: `Plan.off` is how often you run (0.2 to 0.8) and `Plan.def` is what your defense expects. The closer your defense is to their real lean, the bigger the edge (`planEdge()`).
 - **Offseason**: `advanceOffseason()` moves prestige toward a target based on results, graduates seniors, develops players, signs recruits, fills empty starter slots with walk-ons and builds the next schedule. AI rosters are trimmed to 20; yours is left for you to finalize before week 1.
+- **Redshirts**: a player who plays `REDSHIRT_GAMES` (4) or fewer games in a season keeps that year of eligibility, once (`Player.rs`, `canRedshirt()`). A redshirting senior comes back instead of graduating (`graduating()`). Games come from `Player.stats.g`. Applies to every team.
+- **Offseason plan**: in the offseason the training slots become your development plan. Players on it get `DEV_PLAN_MULT` (1.5×) offseason growth, all into the skill you picked. Seniors who are graduating can't be added. The season report lists the results.
+- **Preseason**: before your first game (`isPreseason()`), My Team has a spring game and training camp, once each per year (`g.preseason`). `playSpringGame()` gives everyone not starting `SPRING_GROWTH`, picks `SPRING_STANDOUTS` standouts by room to grow and dev trait for `SPRING_STANDOUT` more, and adds 2 fans. `runCamp()` grows everyone by `CAMP_GROWTH`, the up to `CAMP_FOCUS` groups you pick by `CAMP_FOCUS_GROWTH`, then settles position battles: at each position, the weakest starter against the best healthy backup if he's within `BATTLE_GAP` OVR. The winner gets `BATTLE_BONUS`, and a backup who wins is locked into the lineup.
 - **Editing**: `editTeam()`, `renameConf()`, `swapConference()` (only before week 1 is played, rebuilds the schedule).
 - **Settings**: `g.settings` holds recruiting difficulty and injury rate. Older saves without it fall back to `DEFAULT_SETTINGS`.
 
@@ -91,6 +94,9 @@ All in `game.ts`:
 | Max open offers | `MAX_OFFERS` |
 | Oversigning past open spots | `OVERSIGN_MAX` |
 | Player of the game level up | `POTG_LEVEL` |
+| Redshirt games | `REDSHIRT_GAMES` |
+| Offseason plan growth | `DEV_PLAN_MULT` |
+| Spring game and camp | `SPRING_GROWTH`, `SPRING_STANDOUT`, `CAMP_GROWTH`, `CAMP_FOCUS_GROWTH`, `CAMP_FOCUS`, `BATTLE_GAP`, `BATTLE_BONUS` |
 | Action costs | `COST` |
 | Interest per action | `recruitAction()`, `base` and `resist` |
 | Rival schools' pace and list cuts | `FRONT_PACE`, `PACK_PACE`, `TOP3_PUSH`, `CUT_TOP10`, `CUT_TOP3` |

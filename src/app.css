@@ -806,6 +806,8 @@ input[type=color] { width: 36px; height: 32px; border: 1px solid var(--line); bo
 .todoitem .chev { color: var(--muted); }
 .quicklinks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .quicklinks .chip { padding-left: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chips .chip { padding: 4px 12px; }
 .lastgame { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--soft); margin-bottom: 8px; }
 .lastgame .wl { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 20px; color: var(--hot); }
 .lastgame.win .wl { color: var(--win); }
