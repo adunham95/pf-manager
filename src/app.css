@@ -547,10 +547,11 @@ button.skillrow:not(:disabled):hover { border-color: var(--blue); }
 .confgrid h3 { margin-bottom: 6px; }
 .tierline { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .tierline .tag { margin: 0; }
-.tag.tier1 { background: color-mix(in srgb, #f5a524 22%, transparent); color: light-dark(#8a5200, #f5c46a); }
+.tag.tier0 { background: color-mix(in srgb, #f5a524 22%, transparent); color: light-dark(#8a5200, #f5c46a); }
 .tag.tier2 { background: color-mix(in srgb, var(--blue) 15%, transparent); color: var(--blue); }
 .tag.tier3 { background: var(--soft); }
-.tag.tier0 { background: color-mix(in srgb, var(--win) 14%, transparent); color: var(--win); }
+.tag.tier1 { background: color-mix(in srgb, var(--win) 14%, transparent); color: var(--win); }
+.tag.blueblood { background: color-mix(in srgb, #1d4ed8 16%, transparent); color: light-dark(#1d4ed8, #93b4ff); }
 .pick { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 10px 4px; min-height: 56px; }
 .pick:hover { background: var(--soft); }
 .pick .grow { display: grid; line-height: 1.2; }

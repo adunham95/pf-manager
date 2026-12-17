@@ -918,7 +918,7 @@
           {#each G.SCHOOL_LIST.filter(s => s.conf === conf).sort((a, b) => b.prestige - a.prestige) as s}
             <button class="pick" onclick={() => start(s.i)}>
               <span class="badge md" style="--c:{s.color}">{s.school.slice(0, 3).toUpperCase()}</span>
-              <span class="grow"><b>{s.school}</b><small>{s.mascot}</small></span>
+              <span class="grow"><b>{s.school}</b>{#if s.blueBlood} <span class="tag blueblood" title="Prestige never drops below {G.BLUE_BLOOD_FLOOR}. Bigger fans and boosters, tougher AD goals.">Blue blood</span>{/if}<small>{s.mascot}</small></span>
               <span class="stars">{starStr(Math.max(1, Math.round(s.prestige / 2)))}</span>
             </button>
           {/each}
@@ -977,6 +977,25 @@
     {#if tab === 'week'}
       <div class="layout">
         <div class="col">
+          <section class="card">
+            <div class="cardhead"><h3>To do</h3></div>
+            <div class="todo">
+              {#each todos as t}
+                <button class="todoitem" class:urgent={t.urgent} onclick={() => go(t.tab)}>
+                  <span class="ticon" aria-hidden="true">{t.icon}</span>
+                  <span class="grow"><b>{t.title}</b><small>{t.sub}</small></span>
+                  <span class="chev" aria-hidden="true">▸</span>
+                </button>
+              {:else}
+                <p class="muted small">Nothing needs you right now.</p>
+              {/each}
+            </div>
+            <div class="quicklinks">
+              {#each TABS.filter(x => x.k !== 'week' && x.k !== 'settings') as t}
+                <button class="chip" onclick={() => go(t.k)}><span aria-hidden="true">{t.icon}</span>{t.label}</button>
+              {/each}
+            </div>
+          </section>
           <section class="card matchup" class:gameday={g.phase === 'season' && mySpot}>
             {#if g.phase === 'season' && mySpot}<div class="ribbon" aria-hidden="true">GAME DAY</div>{/if}
             {#if g.phase === 'season' && weather && weather !== 'clear' && weather !== 'indoors'}<div class="wxfx {weather}" aria-hidden="true"></div>{/if}
@@ -1101,25 +1120,6 @@
           </section>
         </div>
         <div class="col">
-          <section class="card">
-            <div class="cardhead"><h3>To do</h3></div>
-            <div class="todo">
-              {#each todos as t}
-                <button class="todoitem" class:urgent={t.urgent} onclick={() => go(t.tab)}>
-                  <span class="ticon" aria-hidden="true">{t.icon}</span>
-                  <span class="grow"><b>{t.title}</b><small>{t.sub}</small></span>
-                  <span class="chev" aria-hidden="true">▸</span>
-                </button>
-              {:else}
-                <p class="muted small">Nothing needs you right now.</p>
-              {/each}
-            </div>
-            <div class="quicklinks">
-              {#each TABS.filter(x => x.k !== 'week' && x.k !== 'settings') as t}
-                <button class="chip" onclick={() => go(t.k)}><span aria-hidden="true">{t.icon}</span>{t.label}</button>
-              {/each}
-            </div>
-          </section>
           {#if g.lastRecap}
             {@const rc = g.lastRecap}
             {@const ro = rc.result ? G.team(g, rc.result.opp) : null}
@@ -1640,6 +1640,24 @@
             </table>
           </section>
         {/each}
+        <section class="card flush">
+          <div class="cardhead"><h3>{G.CUPCAKE_CONF}</h3><span class="muted small">1★ schools · every game is against FBS</span></div>
+          <table>
+            <thead><tr><th>#</th><th>Team</th><th class="r">Record</th><th class="r">All-time</th></tr></thead>
+            <tbody>
+              {#each G.cupcakeStandings(g) as t, i}
+                <tr>
+                  <td>{i + 1}</td>
+                  <td><div class="tcell">{@render badge(t, 'sm')} <button class="link inline strong" onclick={() => openEdit(t.id)}>{t.school}</button> <span class="muted small">{t.mascot}</span></div>
+                    {#each t.upsets ?? [] as u}<div class="small hot">{u}</div>{/each}</td>
+                  <td class="r">{t.w}-{t.l}</td>
+                  <td class="r muted">{t.allTime ? `${t.allTime[0]}-${t.allTime[1]}` : '–'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="muted small pad">Each cupcake plays 4 FBS teams in week 1 and 4 more in week 4. Wins over FBS teams show under the school.</p>
+        </section>
       </div>
 
     {:else if tab === 'postseason' && proj}

@@ -20,6 +20,10 @@ export interface Stats { g: number; passYds: number; passTd: number; int: number
 export interface Team {
   id: number; school: string; mascot: string; abbr: string; color: string
   conf: number; prestige: number; roster: Player[]
+  /** Blue blood program: see BLUE_BLOODS. */
+  blueBlood?: boolean
+  /** Cupcakes only: this season's wins over FBS teams, and the all-time record [wins, losses]. */
+  upsets?: string[]; allTime?: [number, number]
   w: number; l: number; cw: number; cl: number
   confChamp?: boolean; playoff?: boolean; champ?: boolean
   /** This season: the bowl it plays in (index into BOWLS), and whether it has the Golden Helmet winner. */
@@ -334,23 +338,32 @@ const DEV_MULT: Record<Dev, number> = { Slow: 0.7, Normal: 1, Fast: 1.3, Elite: 
 const FIRST = ['Jalen', 'Marcus', 'Tyler', 'Caleb', 'Deshawn', 'Brady', 'Isaiah', 'Cole', 'Trey', 'Jaylen', 'Mason', 'Darius', 'Eli', 'Bryce', 'Xavier', 'Hunter', 'Malik', 'Grant', 'Tre', 'Owen', 'Jordan', 'Kendrick', 'Luke', 'Andre', 'Zion', 'Wyatt', 'Cam', 'Jace', 'Rashad', 'Noah', 'Dante', 'Colby', 'Micah', 'Quinn', 'Silas', 'Rico', 'Tanner', 'Amari', 'Beau', 'Kobe']
 const LAST = ['Johnson', 'Carter', 'Hughes', 'Ward', 'Bishop', 'Reeves', 'Coleman', 'Price', 'Hale', 'Brooks', 'Sanders', 'Fletcher', 'Mack', 'Dawson', 'Pryor', 'Tate', 'Holloway', 'Banks', 'Whitaker', 'Greer', 'Vance', 'Moody', 'Booker', 'Pruitt', 'Lyle', 'Combs', 'Sutton', 'Rivers', 'Fox', 'Barnes', 'Oakley', 'Stroud', 'Pace', 'Kemp', 'McCoy', 'Hester', 'Rollins', 'Duke', 'Ingram', 'Shaw']
 
-const CONFS = ['Ridge Conference', 'Gulf Coast', 'Heartland 8', 'Pacific Frontier']
+const CONFS = ['Southern Highlands Conference', 'Sun Coast Conference', 'Great Lakes Eight', 'Golden Coast Conference']
 /** How each conference starts out. Prestige below follows these tiers, with some overlap at the edges. */
-export const CONF_TIERS = ['Small schools', 'Power conference', 'Strong', 'Middle']
+export const CONF_TIERS = ['Power conference', 'Small schools', 'Strong', 'Middle']
+/** Programs that are always big: prestige never drops below BLUE_BLOOD_FLOOR, and coaching one comes with big expectations. */
+export const BLUE_BLOODS = ['Smoky Mountain', 'Knoxville', 'Cedar Falls', 'Big Sur']
+export const BLUE_BLOOD_FLOOR = 7
+/** Coaching a blue blood: the AD sets goals as if your prestige were this much higher. */
+const BLUE_BLOOD_EXPECT = 1
+/** Coaching a blue blood: booster money and the fan baseline are bigger. */
+const BLUE_BLOOD_BOOSTERS = 1.3, BLUE_BLOOD_FANS = 10
 // school, mascot, abbr, color, base prestige
 const SCHOOLS: [string, string, string, string, number][] = [
-  ['Cumberland', 'Wolves', 'CUM', '#c2410c', 4], ['Blue Ridge State', 'Hawks', 'BRS', '#1d4ed8', 3], ['Holston', 'Rivermen', 'HOL', '#15803d', 2], ['Watauga Tech', 'Engineers', 'WAT', '#b91c1c', 2],
-  ['Clinch Valley', 'Miners', 'CLV', '#525252', 1], ['Smoky Mountain', 'Bears', 'SMU', '#7c3aed', 5], ['Chattahoochee', 'Gators', 'CHA', '#0f766e', 3], ['Pine Bluff A&M', 'Owls', 'PBA', '#a16207', 1],
-  ['Bayou State', 'Pelicans', 'BAY', '#9333ea', 9], ['Mobile Bay', 'Mariners', 'MOB', '#0369a1', 7], ['Galveston', 'Storm', 'GAL', '#dc2626', 7], ['Tallahassee Tech', 'Seminoles', 'TTE', '#9f1239', 8],
-  ['Coastal Carolina A&M', 'Pirates', 'CCA', '#0d9488', 6], ['Okefenokee', 'Cranes', 'OKE', '#4d7c0f', 5], ['Sabine', 'Cajuns', 'SAB', '#ca8a04', 6], ['Pensacola', 'Admirals', 'PEN', '#1e3a8a', 8],
-  ['Prairie State', 'Bison', 'PRS', '#92400e', 8], ['Ozark', 'Razorbacks', 'OZK', '#991b1b', 6], ['Platte River', 'Huskers', 'PLR', '#b91c1c', 7], ['Cedar Falls', 'Panthers', 'CDF', '#6d28d9', 5],
-  ['Wichita Tech', 'Shockers', 'WIT', '#eab308', 5], ['Des Plaines', 'Foxes', 'DPL', '#c2410c', 4], ['Kankakee', 'Thunder', 'KAN', '#334155', 3], ['Missouri Valley', 'Mules', 'MOV', '#0f766e', 6],
-  ['Cascade', 'Ducks', 'CAS', '#16a34a', 7], ['Sierra State', 'Grizzlies', 'SIS', '#1e40af', 6], ['Mojave', 'Scorpions', 'MOJ', '#d97706', 3], ['Willamette', 'Beavers', 'WIL', '#ea580c', 4],
-  ['Puget Sound', 'Orcas', 'PUG', '#0e7490', 4], ['High Desert', 'Coyotes', 'HDS', '#a8a29e', 2], ['Big Sur', 'Condors', 'BSU', '#be123c', 5], ['Tahoe', 'Avalanche', 'TAH', '#2563eb', 2],
+  ['Cumberland', 'Wolves', 'CUM', '#c2410c', 7], ['Blue Ridge State', 'Hawks', 'BRS', '#1d4ed8', 8], ['Knoxville', 'Rivermen', 'KNX', '#f97316', 9], ['Watauga Tech', 'Engineers', 'WAT', '#b91c1c', 6],
+  ['Tennessee Valley State', 'Miners', 'TVS', '#525252', 5], ['Smoky Mountain', 'Bears', 'SMU', '#7c3aed', 9], ['Chattahoochee State', 'Gators', 'CHS', '#0f766e', 7], ['Pine Bluff A&M', 'Owls', 'PBA', '#a16207', 5],
+  ['Bayou State', 'Pelicans', 'BAY', '#9333ea', 5], ['Mobile Bay', 'Mariners', 'MOB', '#0369a1', 3], ['Galveston', 'Storm', 'GAL', '#dc2626', 2], ['Tallahassee Tech', 'Seminoles', 'TTE', '#9f1239', 4],
+  ['Coastal Carolina A&M', 'Pirates', 'CCA', '#0d9488', 2], ['Okefenokee', 'Cranes', 'OKE', '#4d7c0f', 1], ['Sabine', 'Cajuns', 'SAB', '#ca8a04', 1], ['Pensacola', 'Admirals', 'PEN', '#1e3a8a', 3],
+  ['Prairie State', 'Bison', 'PRS', '#92400e', 5], ['Ozark', 'Razorbacks', 'OZK', '#991b1b', 6], ['Platte River', 'Huskers', 'PLR', '#b91c1c', 7], ['Cedar Falls', 'Panthers', 'CDF', '#6d28d9', 8],
+  ['Lake Erie', 'Lumberjacks', 'LKE', '#eab308', 5], ['Great Lakes State', 'Muskies', 'GLS', '#c2410c', 4], ['Wabash State', 'Ironmen', 'WAB', '#334155', 3], ['Maumee Valley', 'Badgers', 'MAU', '#0f766e', 6],
+  ['Cascade', 'Ducks', 'CAS', '#16a34a', 5], ['Sierra State', 'Grizzlies', 'SIS', '#1e40af', 6], ['Mojave', 'Scorpions', 'MOJ', '#d97706', 2], ['Willamette', 'Beavers', 'WIL', '#ea580c', 4],
+  ['Puget Sound', 'Orcas', 'PUG', '#0e7490', 4], ['High Desert', 'Coyotes', 'HDS', '#a8a29e', 2], ['Big Sur', 'Condors', 'BSU', '#be123c', 8], ['Tahoe', 'Avalanche', 'TAH', '#2563eb', 2],
 ]
-const CUPCAKES: [string, string, string][] = [
-  ['Northwest Directional', 'Sheep', 'NWD'], ['Little Rock Christian', 'Lambs', 'LRC'], ['Saint Agnes', 'Doves', 'SAG'], ['Eastern Lowland', 'Moles', 'ELO'],
-  ['Valley Tech JC', 'Gnats', 'VTJ'], ['Mount Pleasant', 'Kittens', 'MTP'], ['Ferris Junction', 'Ducklings', 'FJN'], ['Cobb County Poly', 'Hamsters', 'CCP'],
+/** The small schools every FBS team plays twice. They don't play each other. */
+export const CUPCAKE_CONF = 'Cupcake Conference'
+const CUPCAKES: [string, string, string, string][] = [
+  ['Northwest Directional', 'Sheep', 'NWD', '#15803d'], ['Little Rock Christian', 'Lambs', 'LRC', '#1e3a8a'], ['Saint Agnes', 'Doves', 'SAG', '#0284c7'], ['Eastern Lowland', 'Moles', 'ELO', '#78350f'],
+  ['Valley Tech JC', 'Gnats', 'VTJ', '#a16207'], ['Mount Pleasant', 'Kittens', 'MTP', '#db2777'], ['Ferris Junction', 'Ducklings', 'FJN', '#ca8a04'], ['Cobb County Poly', 'Hamsters', 'CCP', '#c2410c'],
 ]
 
 // ---------- Generation ----------
@@ -390,11 +403,11 @@ export function newGame(userIndex: number, seed = Date.now()): State {
   }
   g.teams = SCHOOLS.map(([school, mascot, abbr, color, p], i) => ({
     id: i, school, mascot, abbr, color, conf: Math.floor(i / 8), prestige: p + Math.round(rnd() * 10) / 10,
-    roster: [], w: 0, l: 0, cw: 0, cl: 0,
+    roster: [], w: 0, l: 0, cw: 0, cl: 0, ...(BLUE_BLOODS.includes(school) ? { blueBlood: true } : {}),
   }))
   for (const t of g.teams) t.roster = buildRoster(g, t.prestige)
-  g.cupcakes = CUPCAKES.map(([school, mascot, abbr], i) => ({
-    id: 100 + i, school, mascot, abbr, color: '#78716c', conf: -1, prestige: 0.5,
+  g.cupcakes = CUPCAKES.map(([school, mascot, abbr, color], i) => ({
+    id: 100 + i, school, mascot, abbr, color, conf: -1, prestige: 0.5,
     roster: [...SLOTS, ...AI_BENCH].map(pos => makePlayer(g, pos, 1, ri(1, 4), true)),
     w: 0, l: 0, cw: 0, cl: 0,
   }))
@@ -409,7 +422,7 @@ export function newGame(userIndex: number, seed = Date.now()): State {
   g.seed = getSeed()
   return g
 }
-export const SCHOOL_LIST = SCHOOLS.map(([school, mascot, , color, p], i) => ({ i, school, mascot, color, prestige: p, conf: CONFS[Math.floor(i / 8)] }))
+export const SCHOOL_LIST = SCHOOLS.map(([school, mascot, , color, p], i) => ({ i, school, mascot, color, prestige: p, conf: CONFS[Math.floor(i / 8)], blueBlood: BLUE_BLOODS.includes(school) }))
 
 // ---------- Rivalries ----------
 /** Made-up trophies for the rivalry games. */
@@ -500,7 +513,13 @@ function makeSchedule(g: State): Game[] {
   const games: Game[] = []
   const confs = [0, 1, 2, 3].map(c => g.teams.filter(t => t.conf === c).map(t => t.id))
   // cupcake weeks
-  for (const week of [1, 4]) for (const t of g.teams) games.push({ week, home: t.id, away: pick(g.cupcakes).id, type: 'cupcake', played: false })
+  // Every cupcake plays 4 games each cupcake week, and no FBS team draws the same cupcake twice.
+  const order = shuffle(g.teams.map(t => t.id)), per = order.length / g.cupcakes.length
+  order.forEach((id, j) => {
+    const c = Math.floor(j / per)
+    games.push({ week: 1, home: id, away: g.cupcakes[c].id, type: 'cupcake', played: false })
+    games.push({ week: 4, home: id, away: g.cupcakes[(c + (j % per) + 1) % g.cupcakes.length].id, type: 'cupcake', played: false })
+  })
   // nonconference vs other conferences
   const pairings: [number, number, number][] = [[2, 0, 1], [3, 0, 2], [12, 0, 3]]
   for (const [week, a, b] of pairings) {
@@ -691,7 +710,7 @@ export const WEATHER_TEXT: Record<Weather, { icon: string; name: string; note: s
   wind: { icon: '💨', name: 'Wind', note: 'Gusty. Deep passes and field goals are a gamble.' },
   snow: { icon: '❄', name: 'Snow', note: 'Hard to throw, hard to kick, hard to score. A day to run it.' },
 }
-/** Chance of rain, wind and late-season snow by conference region (Ridge, Gulf Coast, Heartland, Pacific). */
+/** Chance of rain, wind and late-season snow by conference region (Southern Highlands, Sun Coast, Great Lakes, Golden Coast). */
 const CLIMATE = [
   { rain: 0.18, wind: 0.08, snow: 0.16 },
   { rain: 0.26, wind: 0.06, snow: 0 },
@@ -708,7 +727,7 @@ function hashRoll(...xs: number[]) {
 export function weatherOf(g: State, x: Game): Weather {
   if (x.type === 'ccg' || x.type === 'semi' || x.type === 'final') return 'indoors'
   const home = team(g, x.home)
-  // Bowls are in warm places: Gulf Coast weather, no snow.
+  // Bowls are in warm places: Sun Coast weather, no snow.
   const c = x.type === 'bowl' ? { ...CLIMATE[1], snow: 0 } : CLIMATE[home.conf] ?? CLIMATE[0]
   const r = hashRoll(g.year, x.week, x.home, x.away)
   const snow = c.snow * clamp((x.week - 8) / 4, 0, 1)
@@ -734,7 +753,7 @@ export function spotlightGame(g: State, week = g.week): Game | undefined {
 }
 
 // ---------- Fan meter ----------
-export const fansOf = (g: State) => g.fans ?? clamp(Math.round(35 + g.teams[g.user].prestige * 4), 0, 100)
+export const fansOf = (g: State) => g.fans ?? clamp(Math.round(35 + g.teams[g.user].prestige * 4 + (g.teams[g.user].blueBlood ? BLUE_BLOOD_FANS : 0)), 0, 100)
 export function fanMood(f: number) {
   return f >= 85 ? 'Rabid' : f >= 65 ? 'Fired up' : f >= 45 ? 'Steady' : f >= 25 ? 'Restless' : 'Apathetic'
 }
@@ -1127,8 +1146,15 @@ export function simWeek(g: State) {
       if (pog.def) log(g, 'award', `Defensive player of the game: ${pog.def}.`)
     }
     const hw = hs > as
-    if (h.conf >= 0 && !big) { hw ? h.w++ : h.l++ }
-    if (a.conf >= 0 && !big) { hw ? a.l++ : a.w++ }
+    if (!big) { hw ? h.w++ : h.l++; hw ? a.l++ : a.w++ }
+    if (gm.type === 'cupcake') {
+      const cup = h.conf < 0 ? h : a, fbs = cup === h ? a : h
+      if (winnerOf(gm) === cup.id) {
+        const sc = `${Math.max(hs, as)}-${Math.min(hs, as)}`
+        ;(cup.upsets ??= []).push(`Week ${g.week}: beat ${fbs.school} ${sc}`)
+        if (!isUser) log(g, 'league', `UPSET: ${cup.school} stunned ${fbs.school} ${sc}.`)
+      }
+    }
     if (gm.type === 'conf') { if (hw) { h.cw++; a.cl++ } else { a.cw++; h.cl++ } }
     if (gm.type === 'ccg') (hw ? h : a).confChamp = true
     if (gm.type === 'final') { const c = hw ? h : a; c.champ = true; g.champion = c.id }
@@ -1224,6 +1250,10 @@ export function simWeek(g: State) {
   building = null
 }
 
+/** The Cupcake Conference: most wins over FBS teams first. */
+export function cupcakeStandings(g: State) {
+  return [...g.cupcakes].sort((a, b) => b.w - a.w || a.l - b.l || ((b.allTime?.[0] ?? 0) - (a.allTime?.[0] ?? 0)))
+}
 export function confStandings(g: State, conf: number) {
   return g.teams.filter(t => t.conf === conf).sort((a, b) =>
     (b.cw - b.cl) - (a.cw - a.cl) || (b.w - b.l) - (a.w - a.l) || teamRatings(b).ovr - teamRatings(a).ovr)
@@ -2039,9 +2069,9 @@ export function advanceOffseason(g: State) {
     const bowlBonus = bowlGame ? (winnerOf(bowlGame) === t.id ? 0.3 : 0.1) : 0
     const target = fromRank * (1 - CONF_PULL) + confAvg[t.conf] * CONF_PULL + (t.confChamp ? 0.5 : 0) + (t.playoff ? 0.5 : 0) + (t.champ ? 1 : 0)
       + bowlBonus + (t.helmet ? 0.3 : 0)
-    t.prestige = clamp(Math.round((t.prestige + (target - t.prestige) * PRESTIGE_DRIFT) * 10) / 10, 1, 10)
+    t.prestige = clamp(Math.round((t.prestige + (target - t.prestige) * PRESTIGE_DRIFT) * 10) / 10, t.blueBlood ? BLUE_BLOOD_FLOOR : 1, 10)
   }
-  me.prestige = clamp(Math.round((me.prestige + met * AD_PRESTIGE) * 10) / 10, 1, 10)
+  me.prestige = clamp(Math.round((me.prestige + met * AD_PRESTIGE) * 10) / 10, me.blueBlood ? BLUE_BLOOD_FLOOR : 1, 10)
   report.prestigeAfter = me.prestige
   // A playoff trip always keeps the AD happy, whatever the goals said.
   const playoffPass = !!me.playoff && met < AD_GOALS_TO_PASS
@@ -2057,7 +2087,7 @@ export function advanceOffseason(g: State) {
   report.boosters = income
   // Fans settle toward what the program's prestige earns, and titles fire them up.
   const fansBefore = fansOf(g)
-  const baseline = 30 + me.prestige * 5
+  const baseline = 30 + me.prestige * 5 + (me.blueBlood ? BLUE_BLOOD_FANS : 0)
   g.fans = clamp(Math.round(fansBefore + (baseline - fansBefore) * 0.3 + (me.confChamp ? 5 : 0) + (me.champ ? 10 : 0)), 0, 100)
   resolvePortal(g, report)
   // graduation and progression
@@ -2099,6 +2129,7 @@ export function advanceOffseason(g: State) {
   }
   // reset season
   for (const t of g.teams) { t.w = t.l = t.cw = t.cl = 0; t.confChamp = t.playoff = t.champ = t.helmet = false; t.bowl = undefined }
+  for (const c of g.cupcakes) { const [w, l] = c.allTime ?? [0, 0]; c.allTime = [w + c.w, l + c.l]; c.w = c.l = 0; c.upsets = [] }
   g.year++; g.week = 1; g.phase = 'season'; g.champion = null; g.preseason = null; g.focus = []; g.focusSkill = {}; g.rotation = 'starters'
   g.schedule = makeSchedule(g)
   g.recruits = makeRecruits(g)
@@ -2317,7 +2348,7 @@ function boosterIncome(g: State, goalsMet: number, picks: number) {
   const me = g.teams[g.user]
   const x = 0.5 + me.w * 0.12 + goalsMet * 0.4 + (me.confChamp ? 0.5 : 0) + (me.playoff ? 0.5 : 0) + (me.champ ? 1 : 0) + picks * 0.3 + fansOf(g) / 100 * 0.8
     + (me.bowl !== undefined ? 0.4 : 0) + (me.helmet ? 0.5 : 0)
-  return Math.round(x * 10) / 10
+  return Math.round(x * (me.blueBlood ? BLUE_BLOOD_BOOSTERS : 1) * 10) / 10
 }
 
 // ---------- Pro draft ----------
@@ -2378,8 +2409,10 @@ export const AD_GOALS_TO_PASS = 2
 export const AD_PRESTIGE = 0.15
 export const AD_POINTS = 10
 function makeGoals(g: State): Goal[] {
-  const me = g.teams[g.user], pr = me.prestige, conf = g.confNames[me.conf]
-  const wins = clamp(Math.round(1 + pr * 0.8), pr < 2.5 ? 2 : 3, 8)
+  const me = g.teams[g.user], conf = g.confNames[me.conf]
+  // Blue bloods are judged as if they were a notch bigger than they are.
+  const pr = Math.min(10, me.prestige + (me.blueBlood ? BLUE_BLOOD_EXPECT : 0))
+  const wins = clamp(Math.round(1 + pr * 0.8), pr < 2.5 ? 2 : 3, me.blueBlood ? 9 : 8)
   const recruits = clamp(Math.round(pr / 2.5), 1, 4)
   const goals: Goal[] = [{ kind: 'wins', target: wins, text: `Win ${wins} regular-season games` }]
   const rankTarget = pr >= 9 ? 8 : pr >= 7.5 ? 12 : pr >= 6 ? 15 : pr >= 5 ? 20 : 0
