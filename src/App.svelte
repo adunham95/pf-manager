@@ -38,6 +38,8 @@
   let toast = $state('')
   let posFilter = $state<'ALL' | Pos>('ALL')
   let starFilter = $state(0)
+  /** none: OVR not scouted yet. ovr / traits: that part is scouted. */
+  let scoutFilter = $state<'any' | 'none' | 'ovr' | 'traits'>('any')
   type RView = 'board' | 'open' | 'all'
   type RSort = 'stars' | 'ovr' | 'race' | 'need'
   let rView = $state<RView>('open')
@@ -264,6 +266,7 @@
     if (!g || !needs) return []
     const list = g.recruits.filter(r =>
       (posFilter === 'ALL' || r.pos === posFilter) && (!starFilter || r.stars === starFilter) &&
+      (scoutFilter === 'any' || (scoutFilter === 'none' ? !r.scouted : scoutFilter === 'ovr' ? r.scouted : !!r.traitsScouted)) &&
       (rView === 'all' || (rView === 'board' ? onBoard(r) : r.committed === null)))
     const by: Record<RSort, (a: Recruit, b: Recruit) => number> = {
       stars: (a, b) => b.stars - a.stars || shownOvr(b) - shownOvr(a),
@@ -273,6 +276,26 @@
     }
     return list.sort(by[rSort])
   })
+  /** Recruits in the current list whose OVR you could still scout, and how many of them this week's points cover. */
+  const toScout = $derived(recruitingOpen ? G.scoutable(board) : [])
+  const canScoutN = $derived(g ? Math.min(toScout.length, Math.floor(g.points / G.COST.scout)) : 0)
+  function scoutShown() {
+    if (!g) return
+    const n = G.scoutMany(g, toScout.map(r => r.id))
+    flash(n ? `Scouted ${n} recruit${n === 1 ? '' : 's'} for ${n * G.COST.scout} points.` : 'Not enough points to scout.')
+  }
+  /** Where a recruit would land on next year's depth chart. Unscouted recruits get a range from their stars. */
+  function depthFit(r: Recruit) {
+    const pool = G.nextYearAt(g!, r.pos, r.id), n = G.STARTERS[r.pos]
+    const lo = r.scouted ? r.ovr : STAR_LO[r.stars], hi = r.scouted ? r.ovr : STAR_LO[r.stars] + 10
+    const best = G.depthSlot(pool, hi), worst = G.depthSlot(pool, lo)
+    const slot = (k: number) => `${r.pos}${k}`
+    const role = (k: number) => k <= n ? 'starter' : 'backup'
+    const text = best === worst
+      ? `He'd be ${slot(best)}, ${role(best) === 'starter' ? 'a starter' : `behind ${n === 1 ? 'the starter' : `${best - 1} players`}`}.`
+      : `He'd be somewhere from ${slot(best)} to ${slot(worst)}${role(best) !== role(worst) ? ', starter or backup' : role(best) === 'starter' ? ', a starter either way' : ', a backup either way'}. Scout his OVR to know.`
+    return { pool, text, starts: worst <= n }
+  }
   const commitList = $derived(g ? g.recruits.filter(r => r.committed === g!.user) : [])
   const boardCount = $derived(g ? g.recruits.filter(onBoard).length : 0)
   // Like player rows: nothing open until you tap a recruit, and tapping again collapses him.
@@ -815,6 +838,17 @@
       <div><b>{r.traitsScouted ? G.grade(r.pot) : '?'}</b><small>{r.traitsScouted ? `Potential (max ${G.gradeRange(r.pot)})` : 'Potential'}</small></div>
       <div><b class={r.traitsScouted ? `dev ${r.dev}` : ''}>{r.traitsScouted ? r.dev : '?'}</b><small>Dev trait</small></div>
     </div>
+    {#if r.committed === null || r.committed === g!.user}
+      {@const fit = depthFit(r)}
+      <div class="fitbox" class:starts={fit.starts}>
+        <span class="eyebrow">Your {r.pos}s next year</span>
+        <div class="fitlist">
+          {#each fit.pool as x (x.id)}<span class="fitp {x.from}">{x.name} <b>{x.ovr}</b>{#if x.from !== 'roster'}<small>{x.from}</small>{/if}</span>
+          {:else}<span class="muted small">Nobody yet</span>{/each}
+        </div>
+        <span class="small">{fit.text}</span>
+      </div>
+    {/if}
     {#if r.scouted}{@render skillList(r.pos, G.skillsOf(r))}{/if}
     {#if r.traitsScouted && r.trait}{@render traitBox(r.trait)}{/if}
     {#if !r.scouted || !r.traitsScouted}
@@ -1252,12 +1286,22 @@
             </div>
             <div class="rselects">
               <select bind:value={starFilter} aria-label="Stars"><option value={0}>All stars</option>{#each [5, 4, 3, 2, 1] as s}<option value={s}>{s} star</option>{/each}</select>
+              <select bind:value={scoutFilter} aria-label="Scouting">
+                <option value="any">Any scouting</option><option value="none">OVR not scouted</option>
+                <option value="ovr">OVR scouted</option><option value="traits">Traits scouted</option>
+              </select>
               <select bind:value={rSort} aria-label="Sort">
                 <option value="stars">Sort: Stars</option><option value="ovr">Sort: OVR</option>
                 <option value="race">Sort: Your interest</option><option value="need">Sort: Fills a need</option>
               </select>
             </div>
           </div>
+          {#if toScout.length}
+            <div class="bulkscout">
+              <span class="muted small grow">{toScout.length} recruit{toScout.length === 1 ? '' : 's'} here without a scouted OVR.{canScoutN < toScout.length ? ` Your ${g.points} points cover ${canScoutN}.` : ''}</span>
+              <button class="btn sm" disabled={canScoutN === 0} onclick={scoutShown}>Scout OVR for {canScoutN === toScout.length ? `all ${canScoutN}` : canScoutN} · {canScoutN * G.COST.scout} pts</button>
+            </div>
+          {/if}
           {#if board.length === 0}
             <p class="muted pad">{rView === 'board' ? 'Nobody on your board yet. Follow or offer recruits from Available.' : 'No recruits match these filters.'}</p>
           {/if}

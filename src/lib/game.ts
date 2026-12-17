@@ -583,15 +583,22 @@ function balanceHomeAway(g: State, games: Game[]) {
 export const ELITE_OVR = 68
 /** Share of 2 to 4-star recruits who are secretly rated like 5-stars. */
 const GEM_CHANCE = 0.05
+export interface NextYearPlayer { id: number; name: string; ovr: number; from: 'roster' | 'commit' | 'transfer' }
+/** Who you'll have at a position next season, best first: returning players, commits and incoming transfers (at today's OVR). */
+export function nextYearAt(g: State, pos: Pos, exceptId = -1): NextYearPlayer[] {
+  const leaving = portalLeaving(g)
+  const row = (p: { id: number; last: string; ovr: number }, from: NextYearPlayer['from']) => ({ id: p.id, name: p.last, ovr: Math.round(p.ovr), from })
+  return [
+    ...g.teams[g.user].roster.filter(p => p.pos === pos && !graduating(g, p) && !leaving.has(p.id)).map(p => row(p, 'roster')),
+    ...g.recruits.filter(x => x.pos === pos && x.committed === g.user && x.id !== exceptId).map(x => row(x, 'commit')),
+    ...portalIncoming(g).filter(p => p.pos === pos).map(p => row(p, 'transfer')),
+  ].sort((a, b) => b.ovr - a.ovr)
+}
+/** Where a player of this OVR would rank at the position next season: 1 is the top of the depth chart. */
+export const depthSlot = (pool: NextYearPlayer[], ovr: number) => 1 + pool.filter(p => p.ovr > ovr).length
 /** Would this recruit start for you next season, against returning players, other commits and incoming transfers? */
 export function recruitWouldStart(g: State, r: Recruit) {
-  const leaving = portalLeaving(g)
-  const pool = [
-    ...g.teams[g.user].roster.filter(p => p.year < 4 && !leaving.has(p.id)),
-    ...g.recruits.filter(x => x.committed === g.user && x.id !== r.id), ...portalIncoming(g),
-  ].filter(p => p.pos === r.pos).sort((a, b) => b.ovr - a.ovr)
-  const n = STARTERS[r.pos]
-  return pool.length < n || pool[n - 1].ovr < r.ovr
+  return depthSlot(nextYearAt(g, r.pos, r.id), r.ovr) <= STARTERS[r.pos]
 }
 /** Weeks (after that week's games) a recruit cuts his list to a top 10, and then to a top 3. */
 export const CUT_TOP10: [number, number] = [3, 5]
@@ -1684,6 +1691,19 @@ export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' 
   g.seed = getSeed()
   return msg
 }
+/** Scouts the OVR of every recruit given, in order, until the points run out. Skips anyone scouted, signed or out. */
+export function scoutMany(g: State, ids: number[]) {
+  let n = 0
+  for (const id of ids) {
+    const r = g.recruits.find(x => x.id === id)
+    if (!r || r.scouted || r.committed !== null || r.out) continue
+    if (g.points < COST.scout || g.phase !== 'season' || g.week > REGULAR_WEEKS) break
+    r.scouted = true; g.points -= COST.scout; n++
+  }
+  return n
+}
+/** Recruits in the list you could still scout the OVR of. */
+export const scoutable = (rs: Recruit[]) => rs.filter(r => !r.scouted && r.committed === null && !r.out)
 function checkCommit(g: State, r: Recruit) {
   if (r.committed === null && !r.out && r.offered && r.interest >= r.line && signRoom(g) > 0) {
     r.committed = g.user

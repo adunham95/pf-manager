@@ -458,6 +458,12 @@ button.skillrow:not(:disabled):hover { border-color: var(--blue); }
 
 .gembox { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; font-size: 14px; background: linear-gradient(90deg, #e0f7ff, #efe6ff); color: #1e3a5f; }
 .gembox b { font-size: 15px; }
+.fitbox { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); }
+.fitbox.starts { border-color: var(--win); }
+.fitlist { display: flex; flex-wrap: wrap; gap: 6px; }
+.fitp { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 13px; }
+.fitp small { color: var(--muted); font-size: 11px; }
+.bulkscout { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 
 /* roster outlook */
 .positions { display: grid; gap: 8px; }
