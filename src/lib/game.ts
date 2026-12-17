@@ -52,7 +52,12 @@ export interface Game {
 }
 export interface Recruit {
   id: number; first: string; last: string; pos: Pos; stars: number
-  ovr: number; pot: number; dev: Dev; scouted: boolean; offered: boolean; visited: boolean
+  ovr: number; pot: number; dev: Dev
+  /** Scouted OVR: reveals his OVR, skills and whether he's a hidden gem. */
+  scouted: boolean
+  /** Scouted traits: reveals his potential, dev trait and trait. */
+  traitsScouted?: boolean
+  offered: boolean; visited: boolean
   interest: number
   /** Hidden: the first school to reach this lands him (you also need an offer and a roster spot). */
   line: number
@@ -66,7 +71,7 @@ export interface Recruit {
   committed: number | null
   trait?: Trait
   skills?: number[]
-  /** Rated like a 5-star despite fewer stars. Hidden until scouted. */
+  /** Rated like a 5-star despite fewer stars. Hidden until his OVR is scouted. */
   gem?: boolean
   /** On your board because you're following him. */
   followed?: boolean
@@ -322,7 +327,8 @@ export const POINTS_PER_WEEK = 100
 export const MAX_OFFERS = 12
 export const MAX_FOCUS = 3
 export const REGULAR_WEEKS = 12
-export const COST = { contact: 10, scout: 10, visit: 30 }
+/** scout reveals OVR and skills, traits reveals potential, dev trait and trait. */
+export const COST = { contact: 10, scout: 5, traits: 5, visit: 30 }
 const DEV_MULT: Record<Dev, number> = { Slow: 0.7, Normal: 1, Fast: 1.3, Elite: 1.6 }
 
 const FIRST = ['Jalen', 'Marcus', 'Tyler', 'Caleb', 'Deshawn', 'Brady', 'Isaiah', 'Cole', 'Trey', 'Jaylen', 'Mason', 'Darius', 'Eli', 'Bryce', 'Xavier', 'Hunter', 'Malik', 'Grant', 'Tre', 'Owen', 'Jordan', 'Kendrick', 'Luke', 'Andre', 'Zion', 'Wyatt', 'Cam', 'Jace', 'Rashad', 'Noah', 'Dante', 'Colby', 'Micah', 'Quinn', 'Silas', 'Rico', 'Tanner', 'Amari', 'Beau', 'Kobe']
@@ -1650,7 +1656,7 @@ export function expectedGain(g: State, r: Recruit, action: 'contact' | 'visit') 
   const lounge = action === 'visit' ? 1 + facilityLevel(g, 'lounge') * 0.1 : 1
   return base * prestigeFactor(g) * needBoost * DIFF_MULT[settingsOf(g).difficulty] * recruitBoost(g) * lounge / resist
 }
-export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' | 'visit' | 'offer') {
+export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' | 'traits' | 'visit' | 'offer') {
   if (r.committed !== null || g.phase !== 'season' || g.week > REGULAR_WEEKS) return 'Recruiting is closed.'
   if (r.out) return `${r.first} ${r.last} cut you from his list.`
   setSeed(g.seed)
@@ -1662,7 +1668,8 @@ export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' 
   } else {
     const cost = COST[action]
     if (g.points < cost) return 'Not enough recruiting points this week.'
-    if (action === 'scout') { if (r.scouted) return 'Already scouted.'; r.scouted = true }
+    if (action === 'scout') { if (r.scouted) return 'His OVR is already scouted.'; r.scouted = true }
+    if (action === 'traits') { if (r.traitsScouted) return 'His traits are already scouted.'; r.traitsScouted = true }
     if (action === 'visit') {
       if (r.visited) return 'He already visited.'
       if (r.interest < 30) return 'He needs 30 interest before he will visit.'
@@ -1671,7 +1678,7 @@ export function recruitAction(g: State, r: Recruit, action: 'contact' | 'scout' 
       if (gm && gm.home === g.user) { r.visitWeek = g.week; msg = `${r.first} ${r.last} will be at the home game against ${team(g, gm.away).school}. A win helps.` }
     }
     g.points -= cost
-    if (action !== 'scout') r.interest = Math.round(r.interest + expectedGain(g, r, action) * (0.8 + rnd() * 0.4))
+    if (action === 'contact' || action === 'visit') r.interest = Math.round(r.interest + expectedGain(g, r, action) * (0.8 + rnd() * 0.4))
   }
   checkCommit(g, r)
   g.seed = getSeed()
@@ -2421,7 +2428,7 @@ export function takeJob(g: State, id: number) {
   g.staffMarket = makeMarket(g)
   g.ad = { goals: makeGoals(g), strikes: 0, bonus: 0 }
   for (const r of g.recruits) {
-    r.offered = false; r.visited = false; r.scouted = false; r.out = false; r.visitWeek = undefined
+    r.offered = false; r.visited = false; r.scouted = false; r.traitsScouted = false; r.out = false; r.visitWeek = undefined
     if (r.committed === old.id) r.committed = null
     // Your new school can't be one of the schools you're racing.
     if (r.schools.some(s => s.id === id)) r.schools = makeSchoolList(g, r.stars, r.line)
@@ -2431,7 +2438,14 @@ export function takeJob(g: State, id: number) {
   g.news.unshift(`Fired by ${old.school}. You are the new head coach at ${g.teams[id].school}.`)
 }
 
-export const grade = (n: number) => n >= 90 ? 'A+' : n >= 85 ? 'A' : n >= 80 ? 'A-' : n >= 76 ? 'B+' : n >= 72 ? 'B' : n >= 68 ? 'B-' : n >= 64 ? 'C+' : n >= 60 ? 'C' : n >= 55 ? 'C-' : n >= 50 ? 'D' : 'F'
+/** Letter grades and the lowest rating for each, best first. */
+const GRADES: [string, number][] = [['A+', 90], ['A', 85], ['A-', 80], ['B+', 76], ['B', 72], ['B-', 68], ['C+', 64], ['C', 60], ['C-', 55], ['D', 50], ['F', 0]]
+export const grade = (n: number) => GRADES.find(([, lo]) => n >= lo)![0]
+/** The rating range a grade covers, e.g. "76-79", without giving away the exact number. */
+export function gradeRange(n: number) {
+  const i = GRADES.findIndex(([, lo]) => n >= lo), lo = GRADES[i][1]
+  return i === 0 ? `${lo}+` : lo === 0 ? `under ${GRADES[i - 1][1]}` : `${lo}-${GRADES[i - 1][1] - 1}`
+}
 export const YEARS = ['', 'FR', 'SO', 'JR', 'SR']
 
 // ---------- League editing ----------

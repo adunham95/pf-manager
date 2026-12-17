@@ -456,7 +456,7 @@
     const gm = g.schedule.find(x => x.week === wk && x.played && (x.home === user || x.away === user))
     if (gm?.log?.length) watching = { game: gm, label }
   }
-  function act(r: Recruit, a: 'contact' | 'scout' | 'visit' | 'offer') { if (g) flash(G.recruitAction(g, r, a)) }
+  function act(r: Recruit, a: 'contact' | 'scout' | 'traits' | 'visit' | 'offer') { if (g) flash(G.recruitAction(g, r, a)) }
   function doSwap(starterId: number) { if (g && swapFrom !== null) { G.swapLineup(g, swapFrom, starterId); swapFrom = null } }
   function release(id: number) {
     if (releaseId !== id) { releaseId = id; setTimeout(() => { if (releaseId === id) releaseId = null }, 3000); return }
@@ -812,14 +812,15 @@
 
     <div class="rd-ratings">
       <div><b>{estRange(r)}</b><small>OVR</small></div>
-      <div><b>{r.scouted ? G.grade(r.pot) : '?'}</b><small>Potential</small></div>
-      <div><b class={r.scouted ? `dev ${r.dev}` : ''}>{r.scouted ? r.dev : '?'}</b><small>Dev trait</small></div>
+      <div><b>{r.traitsScouted ? G.grade(r.pot) : '?'}</b><small>{r.traitsScouted ? `Potential (max ${G.gradeRange(r.pot)})` : 'Potential'}</small></div>
+      <div><b class={r.traitsScouted ? `dev ${r.dev}` : ''}>{r.traitsScouted ? r.dev : '?'}</b><small>Dev trait</small></div>
     </div>
-    {#if !r.scouted}<p class="muted small">Not scouted. OVR is a range based on stars, and his trait is hidden.</p>
-    {:else}
-      {@render skillList(r.pos, G.skillsOf(r))}
-      {#if r.trait}{@render traitBox(r.trait)}{/if}
-    {/if}
+    {#if r.scouted}{@render skillList(r.pos, G.skillsOf(r))}{/if}
+    {#if r.traitsScouted && r.trait}{@render traitBox(r.trait)}{/if}
+    {#if !r.scouted || !r.traitsScouted}
+      <p class="muted small">{!r.scouted && !r.traitsScouted ? 'Not scouted. OVR is a range based on stars, and his potential, dev trait and trait are hidden.'
+        : !r.scouted ? 'OVR not scouted: it\'s a range based on stars.' : 'Traits not scouted: his potential, dev trait and trait are hidden.'}</p>
+    {:else if !r.trait}<p class="muted small">No special trait.</p>{/if}
     {#if r.visitWeek === g!.week && g!.phase === 'season' && r.committed === null}<div class="tag ok startstag">Visiting for this week's home game</div>{/if}
 
     <div class="race">
@@ -858,7 +859,10 @@
           {#if !r.visited && r.interest >= 30}<small class="visitnote">{next && next.home === g!.user ? `Home vs ${G.team(g!, next.away).school}: a win adds ${rk(next.away) ? 18 : 10}, a loss costs 8` : 'Away week: a quiet visit, no game-day bonus'}</small>{/if}
         </button>
         <button class="atile" onclick={() => act(r, 'scout')} disabled={r.scouted || g!.points < G.COST.scout}>
-          <b>Scout</b><small>{r.scouted ? 'Scouted' : `${G.COST.scout} pts · reveals ratings`}</small>
+          <b>Scout OVR</b><small>{r.scouted ? 'Scouted' : `${G.COST.scout} pts · OVR and skills`}</small>
+        </button>
+        <button class="atile" onclick={() => act(r, 'traits')} disabled={r.traitsScouted || g!.points < G.COST.traits}>
+          <b>Scout traits</b><small>{r.traitsScouted ? 'Scouted' : `${G.COST.traits} pts · potential, dev, trait`}</small>
         </button>
       </div>
     {/if}
@@ -1265,7 +1269,7 @@
                 <Face id={r.id} color={recruitColor(r)} size="sm" />
                 <span class="who">
                   <span class="pname">{#if r.followed}<span class="followstar" title="Following">★</span> {/if}{r.first} {r.last}{#if r.scouted && r.gem} <span title="Hidden gem">💎</span>{/if}</span>
-                  <span class="stars">{starStr(r.stars)}</span>
+                  <span class="stars">{starStr(r.stars)}</span>{#if r.traitsScouted}<span class="small muted"> · Pot {G.grade(r.pot)} · <span class="dev {r.dev}">{r.dev}</span>{#if r.trait} · {r.trait}{/if}</span>{/if}
                 </span>
                 <span class="rmini">
                   <span class="bar" class:ahead={!r.out && G.recruitRank(r) === 1}><i style="width:{Math.min(100, r.interest / 1.4)}%"></i></span>
