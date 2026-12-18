@@ -705,6 +705,10 @@
       {#if g && G.graduating(g, p)}<span class="tag">Graduates this year</span>{/if}
       {#if p.rs}<span class="tag">Redshirt used</span>{/if}
     </div>
+    {#if p.promise && p.year === 1 && g}
+      {@const pr = G.PROMISES[p.promise]}
+      <p class="small"><b>🤝 Promised {pr.name.toLowerCase()}.</b> {games ? `${Math.round(Math.min(1, p.snaps / (games * 60)) * 100)}% of snaps so far, needs ${Math.round(pr.share * 100)}%.` : `He expects ${Math.round(pr.share * 100)}% of snaps.`} Break it and he'll be unhappy and may enter the portal.</p>
+    {/if}
     {#if g && !p.rs && G.canRedshirt(p)}
       <p class="muted small">{g.phase === 'offseason' ? `Redshirting: he played ${G.gamesPlayed(p)} game${G.gamesPlayed(p) === 1 ? '' : 's'}, so he keeps this year of eligibility.`
         : `Redshirt open: ${G.gamesPlayed(p)} of ${G.REDSHIRT_GAMES} games played. Keep him at ${G.REDSHIRT_GAMES} or fewer and he keeps a year of eligibility${p.year >= 4 ? ' and comes back next season' : ''}.`}</p>
@@ -855,6 +859,7 @@
       <p class="muted small">{!r.scouted && !r.traitsScouted ? 'Not scouted. OVR is a range based on stars, and his potential, dev trait and trait are hidden.'
         : !r.scouted ? 'OVR not scouted: it\'s a range based on stars.' : 'Traits not scouted: his potential, dev trait and trait are hidden.'}</p>
     {:else if !r.trait}<p class="muted small">No special trait.</p>{/if}
+    {#if r.promise && (r.committed === null || r.committed === g!.user)}<div class="tag train startstag">🤝 You promised him {G.PROMISES[r.promise].text}</div>{/if}
     {#if r.visitWeek === g!.week && g!.phase === 'season' && r.committed === null}<div class="tag ok startstag">Visiting for this week's home game</div>{/if}
 
     <div class="race">
@@ -898,6 +903,14 @@
         <button class="atile" onclick={() => act(r, 'traits')} disabled={r.traitsScouted || g!.points < G.COST.traits}>
           <b>Scout traits</b><small>{r.traitsScouted ? 'Scouted' : `${G.COST.traits} pts · potential, dev, trait`}</small>
         </button>
+        {#if !r.promise}
+          {#each Object.entries(G.PROMISES) as [k, v]}
+            <button class="atile plain" disabled={G.promisesMade(g!) >= G.MAX_PROMISES} onclick={() => { if (g) flash(G.makePromise(g, r, k as G.PromiseKind)) }}>
+              <b>Promise {v.name.toLowerCase()}</b>
+              <small>{G.promisesMade(g!) >= G.MAX_PROMISES ? `All ${G.MAX_PROMISES} promises made` : `+${v.interest} interest · he expects ${Math.round(v.share * 100)}% of snaps as a freshman`}</small>
+            </button>
+          {/each}
+        {/if}
       </div>
     {/if}
   </div>
@@ -1071,6 +1084,13 @@
                 </div>
               {/if}
               <p class="muted small">{ROT.find(r => r.v === g!.rotation)?.note()}</p>
+              <div class="practice">
+                <span class="muted small">Practice this week</span>
+                <div class="seg">
+                  {#each Object.entries(G.PRACTICE) as [k, v]}<button class:on={G.practiceOf(g) === k} onclick={() => (g!.practice = k as G.Practice)}>{v.name}</button>{/each}
+                </div>
+                <p class="muted small">{G.PRACTICE[G.practiceOf(g)].note}{G.practiceOf(g) !== 'normal' ? ` Growth ×${G.PRACTICE[G.practiceOf(g)].grow}, injuries ×${G.PRACTICE[G.practiceOf(g)].inj}.` : ''} It stays until you change it.</p>
+              </div>
               <p class="sitenote {site}">
                 {#if site === 'home'}Home game. Your crowd lifts your offense and makes it harder on theirs.{#if g.facilities?.stadium} Your stadium upgrades make it louder.{/if}
                 {:else if site === 'away'}Road game. Their crowd is on their side, so expect a tougher day.
@@ -1722,6 +1742,29 @@
             <p class="small">{rv.holder === g.user ? `It's in your trophy case${rv.streak > 1 ? `: ${rv.streak} straight` : ''}.` : `${foe.school} holds it${rv.streak > 1 ? `: ${rv.streak} straight` : ''}.`} {G.seriesText(g, rv, g.user)}.
               {#if rv.last}Last game ({rv.last.year}): {G.team(g, rv.last.winner).school} won {rv.last.score}.{/if}</p>
           </div>
+        </section>
+      {/if}
+      {#if G.recordBook(g)}
+        {@const book = G.recordBook(g)!}
+        <section class="card flush">
+          <div class="cardhead"><h3>📖 {me.school} record book</h3></div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th></th><th>Single season</th><th class="r"></th><th>Career</th><th class="r"></th></tr></thead>
+              <tbody>
+                {#each G.RECORD_STATS as st}
+                  {@const a = book.season[st.k]}
+                  {@const b = book.career[st.k]}
+                  <tr>
+                    <th class="small">{st.name}</th>
+                    <td class:me={me.roster.some(p => p.id === a.id)}><b>{a.pos} {a.name}</b> <span class="muted small">{a.years}</span></td><td class="r"><b>{a.v.toLocaleString()}</b></td>
+                    <td class:me={me.roster.some(p => p.id === b.id)}><b>{b.pos} {b.name}</b> <span class="muted small">{b.years}</span></td><td class="r"><b>{b.v.toLocaleString()}</b></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small pad">Highlighted records belong to players on your roster now. New records make the weekly recap.</p>
         </section>
       {/if}
       <section class="card flush">

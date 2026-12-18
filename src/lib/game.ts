@@ -15,6 +15,10 @@ export interface Player {
   awards?: string[]
   /** He has used his redshirt: a season of REDSHIRT_GAMES or fewer games that didn't cost him a year. */
   rs?: boolean
+  /** What you promised him as a recruit. Only counts in his freshman season. */
+  promise?: PromiseKind
+  /** Stats from his past seasons, for career records. */
+  career?: Partial<Stats>
 }
 export interface Stats { g: number; passYds: number; passTd: number; int: number; rushYds: number; rushTd: number; recYds: number; recTd: number; sacks: number; tkw: number; fg: number }
 export interface Team {
@@ -81,6 +85,8 @@ export interface Recruit {
   followed?: boolean
   /** Week of a game-day visit. A home win that week adds interest, a loss takes some away. */
   visitWeek?: number
+  /** What you promised him. He expects it as a freshman. */
+  promise?: PromiseKind
 }
 /** A school chasing a recruit. pace is its hidden weekly pull, as a share of his line. */
 export interface RecruitSchool { id: number; pts: number; pace: number }
@@ -148,11 +154,85 @@ export interface State {
   poach?: PoachOffer[]
   /** This year's spring game and training camp, played before week 1. */
   preseason?: Preseason | null
+  /** How hard your team practices each week. Stays until you change it. */
+  practice?: Practice
+  /** School record books by team id. */
+  records?: Record<number, RecordBook>
 }
 export interface Preseason {
   year: number
   spring?: { score: [number, number]; lines: string[] }
   camp?: { focus: Pos[]; lines: string[] }
+}
+
+// ---------- Recruiting promises ----------
+export type PromiseKind = 'time' | 'start'
+/** share: the snaps he expects as a freshman. interest: what the promise adds when you make it. */
+export const PROMISES: Record<PromiseKind, { name: string; share: number; interest: number; text: string }> = {
+  time: { name: 'Playing time', share: 0.25, interest: 12, text: 'at least 25% of snaps as a freshman' },
+  start: { name: 'Starting job', share: 0.6, interest: 25, text: 'a starting job as a freshman (60% of snaps)' },
+}
+export const MAX_PROMISES = 3
+/** Promises in this year's class: undecided recruits and your commits. */
+export const promisesMade = (g: State) => g.recruits.filter(r => r.promise && (r.committed === null || r.committed === g.user)).length
+
+// ---------- Practice ----------
+export type Practice = 'light' | 'normal' | 'hard'
+/** Weekly practice: grow scales every player's growth from games and training, inj scales injury odds. */
+export const PRACTICE: Record<Practice, { name: string; grow: number; inj: number; note: string }> = {
+  light: { name: 'Light', grow: 0.75, inj: 0.6, note: 'Fewer injuries, less growth.' },
+  normal: { name: 'Normal', grow: 1, inj: 1, note: 'The usual week.' },
+  hard: { name: 'Hard', grow: 1.3, inj: 1.6, note: 'More growth, more injuries.' },
+}
+export const practiceOf = (g: State): Practice => g.practice ?? 'normal'
+
+// ---------- Record book ----------
+export type RecStat = 'passYds' | 'passTd' | 'rushYds' | 'rushTd' | 'recYds' | 'recTd' | 'sacks' | 'tkw' | 'fg'
+/** lo and hi: the range a school's seeded single-season record falls in, by prestige. */
+export const RECORD_STATS: { k: RecStat; name: string; lo: number; hi: number }[] = [
+  { k: 'passYds', name: 'Passing yards', lo: 2800, hi: 4600 }, { k: 'passTd', name: 'Passing TDs', lo: 14, hi: 30 },
+  { k: 'rushYds', name: 'Rushing yards', lo: 1200, hi: 2100 }, { k: 'rushTd', name: 'Rushing TDs', lo: 11, hi: 24 },
+  { k: 'recYds', name: 'Receiving yards', lo: 1150, hi: 1800 }, { k: 'recTd', name: 'Receiving TDs', lo: 7, hi: 15 },
+  { k: 'sacks', name: 'Sacks', lo: 7, hi: 14 }, { k: 'tkw', name: 'Takeaways', lo: 5, hi: 10 }, { k: 'fg', name: 'Field goals', lo: 14, hi: 25 },
+]
+export interface RecordEntry { v: number; name: string; pos: Pos; years: string; id?: number }
+export interface RecordBook { season: Record<RecStat, RecordEntry>; career: Record<RecStat, RecordEntry> }
+const RECORD_POS: Record<RecStat, Pos> = { passYds: 'QB', passTd: 'QB', rushYds: 'RB', rushTd: 'RB', recYds: 'WR', recTd: 'WR', sacks: 'DL', tkw: 'DB', fg: 'K' }
+/** A made-up history of school records, bigger at bigger programs. */
+function seedRecords(g: State, t: Team): RecordBook {
+  const book = { season: {}, career: {} } as RecordBook
+  for (const { k, lo, hi } of RECORD_STATS) {
+    const f = clamp(0.3 + t.prestige / 20 + (rnd() - 0.5) * 0.2, 0.2, 0.95)
+    const v = Math.round(lo + (hi - lo) * f), y = ri(1978, g.year - 1), cy = ri(1975, g.year - 5)
+    const pos = k.startsWith('rec') && rnd() < 0.2 ? 'TE' : RECORD_POS[k]
+    book.season[k] = { v, name: `${pick(FIRST)} ${pick(LAST)}`, pos, years: `${y}` }
+    book.career[k] = { v: Math.round(v * (2.2 + rnd() * 0.8)), name: `${pick(FIRST)} ${pick(LAST)}`, pos, years: `${cy}–${cy + 3}` }
+  }
+  return book
+}
+/** Your school's record book, made the first time it's needed. Call inside a seeded action. */
+function ensureRecords(g: State) {
+  const all = (g.records ??= {})
+  return (all[g.user] ??= seedRecords(g, g.teams[g.user]))
+}
+export const recordBook = (g: State): RecordBook | null => g.records?.[g.user] ?? null
+/** Updates your record book after a week. A new holder makes the news; a holder adding to his own record doesn't. */
+function checkRecords(g: State) {
+  const book = ensureRecords(g)
+  for (const p of g.teams[g.user].roster) {
+    if (!p.stats) continue
+    const first = g.year - (p.year - 1) - (p.rs ? 1 : 0)
+    for (const { k, name } of RECORD_STATS) {
+      const bump = (kind: 'season' | 'career', v: number, years: string) => {
+        const r = book[kind][k]
+        if (v <= r.v) return
+        book[kind][k] = { v, name: `${p.first} ${p.last}`, pos: p.pos, years, id: p.id }
+        if (r.id !== p.id) log(g, 'award', `School record! ${p.pos} ${p.first} ${p.last} has ${v.toLocaleString()} ${name[0].toLowerCase() + name.slice(1)} ${kind === 'season' ? 'this season' : 'in his career'}, passing ${r.name} (${r.v.toLocaleString()}, ${r.years}).`)
+      }
+      bump('season', p.stats[k], `${g.year}`)
+      bump('career', (p.career?.[k] ?? 0) + p.stats[k], first < g.year ? `${first}–${g.year}` : `${g.year}`)
+    }
+  }
 }
 
 // ---------- Skills ----------
@@ -417,6 +497,7 @@ export function newGame(userIndex: number, seed = Date.now()): State {
   g.staff = (['assistant', 'oc', 'dc'] as Role[]).map(r => makeCoach(g, r, 1))
   g.staffMarket = makeMarket(g)
   g.ad = { goals: makeGoals(g), strikes: 0, bonus: 0 }
+  ensureRecords(g)
   g.facilities = {}; g.boosters = STARTING_BOOSTERS
   g.news.unshift(`Welcome to ${g.teams[userIndex].school}. Your first season kicks off with a cupcake game.`)
   g.seed = getSeed()
@@ -1161,9 +1242,10 @@ export function simWeek(g: State) {
     settleRivalry(g, gm)
     const im = INJ_MULT[settingsOf(g).injuries]
     const med = facilityLevel(g, 'medical')
-    const userInj = im * (1 - med * 0.12), heal = Math.floor(med / 2)
-    const hurtH = h.conf >= 0 ? applySnaps(h, hb, userHome, g.focus, userHome ? userInj : im, userHome ? p => devBoost(g, p) : undefined, userHome ? heal : 0, g.focusSkill) : []
-    const hurtA = a.conf >= 0 ? applySnaps(a, ab, userAway, g.focus, userAway ? userInj : im, userAway ? p => devBoost(g, p) : undefined, userAway ? heal : 0, g.focusSkill) : []
+    const pr = PRACTICE[practiceOf(g)]
+    const userInj = im * (1 - med * 0.12) * pr.inj, heal = Math.floor(med / 2)
+    const hurtH = h.conf >= 0 ? applySnaps(h, hb, userHome, g.focus, userHome ? userInj : im, userHome ? p => devBoost(g, p) * pr.grow : undefined, userHome ? heal : 0, g.focusSkill) : []
+    const hurtA = a.conf >= 0 ? applySnaps(a, ab, userAway, g.focus, userAway ? userInj : im, userAway ? p => devBoost(g, p) * pr.grow : undefined, userAway ? heal : 0, g.focusSkill) : []
     if (isUser) {
       const opp = userHome ? a : h
       const my = userHome ? hs : as, their = userHome ? as : hs, win = my > their
@@ -1228,6 +1310,8 @@ export function simWeek(g: State) {
       }
     }
   }
+  if (games.some(x => x.home === g.user || x.away === g.user)) checkRecords(g)
+  if (g.week === FINAL_WEEK) checkPromises(g)
   if (g.week <= REGULAR_WEEKS) recruitingTick(g)
   if (g.week === REGULAR_WEEKS) log(g, 'info', 'Regular season is over. Recruiting is closed until next season.')
   if (g.week === 13) awardHelmet(g)
@@ -1253,6 +1337,17 @@ export function simWeek(g: State) {
 /** The Cupcake Conference: most wins over FBS teams first. */
 export function cupcakeStandings(g: State) {
   return [...g.cupcakes].sort((a, b) => b.w - a.w || a.l - b.l || ((b.allTime?.[0] ?? 0) - (a.allTime?.[0] ?? 0)))
+}
+/** Season over: did you keep your promises? A broken one leaves him unhappy, so he may enter the portal. */
+function checkPromises(g: State) {
+  const games = userGamesPlayed(g)
+  for (const p of g.teams[g.user].roster) {
+    if (!p.promise || p.year !== 1) continue
+    const pr = PROMISES[p.promise], share = games ? p.snaps / (games * 60) : 0
+    log(g, share >= pr.share ? 'info' : 'lost', share >= pr.share
+      ? `Promise kept: ${p.pos} ${p.first} ${p.last} got ${pr.name.toLowerCase()} (${Math.round(share * 100)}% of snaps).`
+      : `Broken promise: ${p.pos} ${p.first} ${p.last} was promised ${pr.name.toLowerCase()} but played ${Math.round(share * 100)}% of snaps. He may leave.`)
+  }
 }
 export function confStandings(g: State, conf: number) {
   return g.teams.filter(t => t.conf === conf).sort((a, b) =>
@@ -1481,6 +1576,8 @@ export function expectedShare(p: Player) {
   let e = [0, 0.03, 0.1, 0.15, 0.3, 0.45][p.stars] ?? 0.15
   if (p.year >= 3) e += 0.05
   if (p.year === 1) e *= 0.5
+  // A promise sets what he expects as a freshman.
+  if (p.promise && p.year === 1) e = Math.max(e, PROMISES[p.promise].share)
   return e
 }
 /** Mood from this season's snaps against what he expected. It takes about 4 games to firm up. */
@@ -1495,7 +1592,14 @@ export function morale(p: Player, games: number, bonus = 0) {
 /** Morale bonus from a Leader at his position and, on your team, your assistant coach. */
 export function moraleBonus(g: State, t: Team, p: Player) {
   const leader = t.roster.some(x => x.id !== p.id && x.pos === p.pos && x.trait === 'Leader') ? 8 : 0
-  return leader + (t.id === g.user ? staffLevel(g, 'assistant') * 3 : 0)
+  return leader + (t.id === g.user ? staffLevel(g, 'assistant') * 3 - brokenPromise(g, p) : 0)
+}
+/** Morale lost once a promised freshman is clearly not getting what you promised (after 4 games). */
+const BROKEN_PROMISE_MORALE = 20
+function brokenPromise(g: State, p: Player) {
+  if (!p.promise || p.year !== 1) return 0
+  const games = userGamesPlayed(g)
+  return games >= 4 && p.snaps / (games * 60) < PROMISES[p.promise].share ? BROKEN_PROMISE_MORALE : 0
 }
 /** Mood of a player on your team. */
 export function playerMorale(g: State, p: Player) { return morale(p, userGamesPlayed(g), moraleBonus(g, g.teams[g.user], p)) }
@@ -1734,6 +1838,17 @@ export function scoutMany(g: State, ids: number[]) {
 }
 /** Recruits in the list you could still scout the OVR of. */
 export const scoutable = (rs: Recruit[]) => rs.filter(r => !r.scouted && r.committed === null && !r.out)
+/** Promise a recruit playing time or a starting job, with or without an offer. Adds interest now; he expects it as a freshman. */
+export function makePromise(g: State, r: Recruit, kind: PromiseKind) {
+  if (r.committed !== null || g.phase !== 'season' || g.week > REGULAR_WEEKS) return 'Recruiting is closed.'
+  if (r.out) return `${r.first} ${r.last} cut you from his list.`
+  if (r.promise) return `You already promised him ${PROMISES[r.promise].name.toLowerCase()}.`
+  if (promisesMade(g) >= MAX_PROMISES) return `You can only make ${MAX_PROMISES} promises a class.`
+  r.promise = kind
+  r.interest += PROMISES[kind].interest
+  checkCommit(g, r)
+  return `Promised ${r.first} ${r.last} ${PROMISES[kind].text}.`
+}
 function checkCommit(g: State, r: Recruit) {
   if (r.committed === null && !r.out && r.offered && r.interest >= r.line && signRoom(g) > 0) {
     r.committed = g.user
@@ -2110,7 +2225,8 @@ export function advanceOffseason(g: State) {
       if (plan !== undefined) report.plan.push(`${p.pos} ${p.first} ${p.last}: ${SKILLS[p.pos][plan].toLowerCase()}, ${Math.round(p.ovr - before) > 0 ? `+${Math.round(p.ovr - before)} (now ${Math.round(p.ovr)})` : 'already at his potential'}`)
       if (rs) { p.rs = true; if (mineT) report.redshirts.push(`${p.pos} ${p.first} ${p.last} (${YEARS[p.year]}, ${gamesPlayed(p)} game${gamesPlayed(p) === 1 ? '' : 's'})`) }
       else p.year++
-      p.snaps = 0; p.stats = undefined
+      if (p.stats) { const c = (p.career ??= {}); for (const k of Object.keys(p.stats) as (keyof Stats)[]) c[k] = (c[k] ?? 0) + p.stats[k] }
+      p.snaps = 0; p.stats = undefined; p.promise = undefined
       if (mineT && p.ovr - before >= 8) report.bigJumps.push(`${p.pos} ${p.first} ${p.last} +${Math.round(p.ovr - before)} (now ${p.ovr})`)
     }
   }
@@ -2119,7 +2235,7 @@ export function advanceOffseason(g: State) {
     if (r.committed === null) r.committed = r.schools[0].id
     const t = g.teams[r.committed]
     if (t.roster.length >= ROSTER_MAX && t.id !== g.user) continue
-    t.roster.push({ id: r.id, first: r.first, last: r.last, pos: r.pos, year: 1, ovr: r.ovr, pot: r.pot, dev: r.dev, stars: r.stars, snaps: 0, skills: [...skillsOf(r)], ...(r.trait ? { trait: r.trait } : {}) })
+    t.roster.push({ id: r.id, first: r.first, last: r.last, pos: r.pos, year: 1, ovr: r.ovr, pot: r.pot, dev: r.dev, stars: r.stars, snaps: 0, skills: [...skillsOf(r)], ...(r.trait ? { trait: r.trait } : {}), ...(r.promise && t.id === g.user ? { promise: r.promise } : {}) })
     if (t.id === g.user) report.signed.push(`${'★'.repeat(r.stars)} ${r.pos} ${r.first} ${r.last}`)
   }
   for (const t of g.teams) {
@@ -2480,6 +2596,7 @@ export function takeJob(g: State, id: number) {
   g.staff = ROLE_LIST.map(r => makeCoach(g, r, 1))
   g.staffMarket = makeMarket(g)
   g.ad = { goals: makeGoals(g), strikes: 0, bonus: 0 }
+  ensureRecords(g)
   for (const r of g.recruits) {
     r.offered = false; r.visited = false; r.scouted = false; r.traitsScouted = false; r.out = false; r.visitWeek = undefined
     if (r.committed === old.id) r.committed = null
