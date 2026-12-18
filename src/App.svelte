@@ -335,7 +335,19 @@
   }
   const classPlan = $derived(g ? G.classPlan(g) : null)
   const hurtStarters = $derived(d ? G.POSITIONS.flatMap(p => d[p].hurt).filter(p => (p.inj ?? 0) > 0) : [])
-  type Todo = { icon: string; title: string; sub: string; tab: Tab; urgent?: boolean }
+  type Todo = { icon: string; title: string; sub: string; tab: Tab; urgent?: boolean; run?: () => void }
+  // Weekly practice plan: intensity and one position group, picked in a modal.
+  let practiceOpen = $state(false)
+  let pIntensity = $state<G.Practice>('normal')
+  let pGroup = $state<Pos | null>(null)
+  function openPractice() {
+    if (!g) return
+    // Start from last week's choices.
+    pIntensity = g.practice?.intensity ?? 'normal'; pGroup = g.practice?.group ?? null
+    practiceOpen = true
+  }
+  function savePractice() { if (g) { flash(G.setPractice(g, pIntensity, pGroup)); practiceOpen = false } }
+  const practicePlan = $derived(g ? G.practiceOf(g) : null)
   /** What's worth doing before you play the week, most pressing first. */
   const todos = $derived.by((): Todo[] => {
     if (!g || !needs || !classPlan) return []
@@ -351,6 +363,7 @@
     if (hurtStarters.length) out.push({ icon: '✚', title: `${hurtStarters.length} starter${hurtStarters.length > 1 ? 's' : ''} hurt`, sub: hurtStarters.map(p => `${p.pos} ${p.last} (${p.inj} wk)`).join(', '), tab: 'team' })
     if (preseason && !springDone) out.push({ icon: '🌱', title: 'Play the spring game', sub: 'Your backups get real reps, and a couple of them stand out.', tab: 'team' })
     if (preseason && !campDone) out.push({ icon: '⛺', title: 'Run training camp', sub: `Everyone grows, ${G.CAMP_FOCUS} groups get extra work, and close starter battles get settled.`, tab: 'team' })
+    if (g.phase === 'season' && next && !G.practicePlanned(g)) out.push({ icon: '🏋', title: 'Plan this week\'s practice', sub: 'Pick how hard to go and one position group to work on.', tab: 'week', run: openPractice })
     if (g.phase === 'season' && g.focus.length < G.MAX_FOCUS) out.push({ icon: '💪', title: 'Open training slots', sub: `${G.MAX_FOCUS - g.focus.length} of ${G.MAX_FOCUS} free. Pick players to develop.`, tab: 'team' })
     if (g.phase === 'offseason' && g.focus.length < G.MAX_FOCUS) out.push({ icon: '📈', title: 'Set your offseason plan', sub: `${G.MAX_FOCUS - g.focus.length} of ${G.MAX_FOCUS} slots open. Planned players grow ${Math.round((G.DEV_PLAN_MULT - 1) * 100)}% more, all into one skill.`, tab: 'team' })
     if (atRisk) out.push({ icon: '😠', title: `${atRisk} unhappy player${atRisk > 1 ? 's' : ''}`, sub: 'Not getting the snaps they expected. They may enter the portal.', tab: 'portal' })
@@ -994,7 +1007,7 @@
             <div class="cardhead"><h3>To do</h3></div>
             <div class="todo">
               {#each todos as t}
-                <button class="todoitem" class:urgent={t.urgent} onclick={() => go(t.tab)}>
+                <button class="todoitem" class:urgent={t.urgent} onclick={() => (t.run ? t.run() : go(t.tab))}>
                   <span class="ticon" aria-hidden="true">{t.icon}</span>
                   <span class="grow"><b>{t.title}</b><small>{t.sub}</small></span>
                   <span class="chev" aria-hidden="true">▸</span>
@@ -1084,13 +1097,12 @@
                 </div>
               {/if}
               <p class="muted small">{ROT.find(r => r.v === g!.rotation)?.note()}</p>
-              <div class="practice">
-                <span class="muted small">Practice this week</span>
-                <div class="seg">
-                  {#each Object.entries(G.PRACTICE) as [k, v]}<button class:on={G.practiceOf(g) === k} onclick={() => (g!.practice = k as G.Practice)}>{v.name}</button>{/each}
+              {#if practicePlan}
+                <div class="practice">
+                  <span class="grow small">🏋 <b>Practice:</b> {G.practicePlanned(g) ? `${G.PRACTICE[practicePlan.intensity].name}${practicePlan.group ? ` · ${practicePlan.group} group` : ' · no focus group'}` : 'not planned (Normal, no focus group)'}</span>
+                  <button class="btn sm" onclick={openPractice}>{G.practicePlanned(g) ? 'Change' : 'Plan practice'}</button>
                 </div>
-                <p class="muted small">{G.PRACTICE[G.practiceOf(g)].note}{G.practiceOf(g) !== 'normal' ? ` Growth ×${G.PRACTICE[G.practiceOf(g)].grow}, injuries ×${G.PRACTICE[G.practiceOf(g)].inj}.` : ''} It stays until you change it.</p>
-              </div>
+              {/if}
               <p class="sitenote {site}">
                 {#if site === 'home'}Home game. Your crowd lifts your offense and makes it harder on theirs.{#if g.facilities?.stadium} Your stadium upgrades make it louder.{/if}
                 {:else if site === 'away'}Road game. Their crowd is on their side, so expect a tougher day.
@@ -2056,6 +2068,37 @@
   {/if}
 
 
+  {#if practiceOpen && me}
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Plan practice">
+      <div class="card editor">
+        <div class="eyebrow">{weekLabel}</div>
+        <h2>Plan practice</h2>
+        <div class="field">How hard
+          <div class="seg">
+            {#each Object.entries(G.PRACTICE) as [k, v]}<button class:on={pIntensity === k} onclick={() => (pIntensity = k as G.Practice)}>{v.name}</button>{/each}
+          </div>
+          <p class="muted small">{G.PRACTICE[pIntensity].note}{pIntensity !== 'normal' ? ` Growth ×${G.PRACTICE[pIntensity].grow}, injuries ×${G.PRACTICE[pIntensity].inj}.` : ''}</p>
+        </div>
+        <div class="field">Group to work on <span class="muted small">(one per practice)</span>
+          <div class="groupgrid">
+            {#each G.POSITIONS as pos}
+              {@const ps = me.roster.filter(p => p.pos === pos)}
+              {@const healthy = ps.filter(p => !p.inj)}
+              <button class="groupbtn" class:on={pGroup === pos} aria-pressed={pGroup === pos} onclick={() => (pGroup = pGroup === pos ? null : pos)}>
+                <span class="pill {pos}">{pos}</span>
+                <small>{healthy.length} player{healthy.length === 1 ? '' : 's'}{healthy.length ? ` · avg ${Math.round(healthy.reduce((n, p) => n + p.ovr, 0) / healthy.length)}` : ''}</small>
+              </button>
+            {/each}
+          </div>
+          <p class="muted small">{pGroup ? `Every healthy ${pGroup} gets extra growth this week, on top of games and training.` : 'No group picked: nobody gets extra work this week.'}</p>
+        </div>
+        <div class="two">
+          <button class="btn" onclick={() => (practiceOpen = false)}>Cancel</button>
+          <button class="btn primary" onclick={savePractice}>Set practice</button>
+        </div>
+      </div>
+    </div>
+  {/if}
   {#if editId !== null}
     {@const et = G.team(g, editId)}
     <div class="modal" role="dialog" aria-modal="true" aria-label="Edit team">

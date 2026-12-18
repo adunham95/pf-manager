@@ -154,8 +154,8 @@ export interface State {
   poach?: PoachOffer[]
   /** This year's spring game and training camp, played before week 1. */
   preseason?: Preseason | null
-  /** How hard your team practices each week. Stays until you change it. */
-  practice?: Practice
+  /** This week's practice plan. A plan from an earlier week doesn't count: unplanned weeks are Normal with no group. */
+  practice?: PracticePlan
   /** School record books by team id. */
   records?: Record<number, RecordBook>
 }
@@ -184,7 +184,31 @@ export const PRACTICE: Record<Practice, { name: string; grow: number; inj: numbe
   normal: { name: 'Normal', grow: 1, inj: 1, note: 'The usual week.' },
   hard: { name: 'Hard', grow: 1.3, inj: 1.6, note: 'More growth, more injuries.' },
 }
-export const practiceOf = (g: State): Practice => g.practice ?? 'normal'
+/** One position group gets extra work each week. */
+export interface PracticePlan { week: number; intensity: Practice; group: Pos | null }
+/** Extra growth for each player in the practice group, scaled by intensity, dev and staff. */
+const PRACTICE_GROUP_GROWTH = 0.2
+export const practicePlanned = (g: State) => g.phase === 'season' && g.practice?.week === g.week
+/** This week's plan, or Normal with no group if you haven't planned it. */
+export const practiceOf = (g: State): PracticePlan => practicePlanned(g) ? g.practice! : { week: g.week, intensity: 'normal', group: null }
+export function setPractice(g: State, intensity: Practice, group: Pos | null) {
+  if (g.phase !== 'season') return 'Practice is during the season.'
+  g.practice = { week: g.week, intensity, group }
+  return `Practice set: ${PRACTICE[intensity].name.toLowerCase()}${group ? `, extra work for the ${group} group` : ''}.`
+}
+/** The practice group's extra work. Injured players sit out. */
+function groupPractice(g: State) {
+  const plan = practiceOf(g)
+  if (!plan.group) return
+  const mult = PRACTICE[plan.intensity].grow, grew: string[] = []
+  for (const p of g.teams[g.user].roster) {
+    if (p.pos !== plan.group || p.inj) continue
+    const before = Math.round(p.ovr)
+    grow(p, PRACTICE_GROUP_GROWTH * mult * devBoost(g, p) * (p.trait === 'Gym rat' ? 2 : 1))
+    if (Math.round(p.ovr) > before) grew.push(`${p.last} +${Math.round(p.ovr) - before}`)
+  }
+  log(g, 'info', `Practice: the ${plan.group} group put in extra work${grew.length ? ` (${grew.join(', ')})` : ''}.`)
+}
 
 // ---------- Record book ----------
 export type RecStat = 'passYds' | 'passTd' | 'rushYds' | 'rushTd' | 'recYds' | 'recTd' | 'sacks' | 'tkw' | 'fg'
@@ -1242,7 +1266,7 @@ export function simWeek(g: State) {
     settleRivalry(g, gm)
     const im = INJ_MULT[settingsOf(g).injuries]
     const med = facilityLevel(g, 'medical')
-    const pr = PRACTICE[practiceOf(g)]
+    const pr = PRACTICE[practiceOf(g).intensity]
     const userInj = im * (1 - med * 0.12) * pr.inj, heal = Math.floor(med / 2)
     const hurtH = h.conf >= 0 ? applySnaps(h, hb, userHome, g.focus, userHome ? userInj : im, userHome ? p => devBoost(g, p) * pr.grow : undefined, userHome ? heal : 0, g.focusSkill) : []
     const hurtA = a.conf >= 0 ? applySnaps(a, ab, userAway, g.focus, userAway ? userInj : im, userAway ? p => devBoost(g, p) * pr.grow : undefined, userAway ? heal : 0, g.focusSkill) : []
@@ -1310,7 +1334,7 @@ export function simWeek(g: State) {
       }
     }
   }
-  if (games.some(x => x.home === g.user || x.away === g.user)) checkRecords(g)
+  if (games.some(x => x.home === g.user || x.away === g.user)) { checkRecords(g); groupPractice(g) }
   if (g.week === FINAL_WEEK) checkPromises(g)
   if (g.week <= REGULAR_WEEKS) recruitingTick(g)
   if (g.week === REGULAR_WEEKS) log(g, 'info', 'Regular season is over. Recruiting is closed until next season.')

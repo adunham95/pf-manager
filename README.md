@@ -81,7 +81,7 @@ Plain functions that mutate one `State` object. The UI keeps that object in a Sv
 - **Game plan sliders**: `Plan.off` is how often you run (0.2 to 0.8) and `Plan.def` is what your defense expects. The closer your defense is to their real lean, the bigger the edge (`planEdge()`).
 - **Offseason**: `advanceOffseason()` moves prestige toward a target based on results, graduates seniors, develops players, signs recruits, fills empty starter slots with walk-ons and builds the next schedule. AI rosters are trimmed to 20; yours is left for you to finalize before week 1.
 - **Recruiting promises**: on any recruit you can still recruit, offered or not, promise playing time or a starting job (`makePromise()`, `PROMISES`, up to `MAX_PROMISES` a class) for a one-time interest boost. The promise follows him onto the roster (`Player.promise`) and sets what he expects as a freshman in `expectedShare()` (25% or 60% of snaps). After 4 games, falling short costs `BROKEN_PROMISE_MORALE` morale, so he turns unhappy and likely enters the portal. `checkPromises()` reports kept and broken promises after the title game, and promises clear in the offseason.
-- **Practice intensity**: `g.practice` (Light, Normal, Hard, set on the game card) scales your players' growth from games and training and your injury odds (`PRACTICE`). It stays until you change it.
+- **Weekly practice**: a My Week to-do (and a button on the game card) opens a practice dialog: pick an intensity and one position group (`setPractice()`, `g.practice`, only counts for the week it was set). Intensity scales your players' growth from games and training and your injury odds (`PRACTICE`). Every healthy player in the group gets `PRACTICE_GROUP_GROWTH` extra growth that week (`groupPractice()`), shown in the recap. An unplanned week is Normal with no group.
 - **Record book**: `g.records` holds a record book per school (`RecordBook`): single-season and career records for the stats in `RECORD_STATS`. It's seeded with made-up past holders, bigger at bigger programs (`seedRecords()`). `checkRecords()` runs after each of your games; a new holder makes the recap and news. Player stats add into `Player.career` each offseason. The History tab shows the book.
 - **Redshirts**: a player who plays `REDSHIRT_GAMES` (4) or fewer games in a season keeps that year of eligibility, once (`Player.rs`, `canRedshirt()`). A redshirting senior comes back instead of graduating (`graduating()`). Games come from `Player.stats.g`. Applies to every team.
 - **Offseason plan**: in the offseason the training slots become your development plan. Players on it get `DEV_PLAN_MULT` (1.5×) offseason growth, all into the skill you picked. Seniors who are graduating can't be added. The season report lists the results.
@@ -101,7 +101,7 @@ All in `game.ts`:
 | Player of the game level up | `POTG_LEVEL` |
 | Redshirt games | `REDSHIRT_GAMES` |
 | Promises | `PROMISES`, `MAX_PROMISES`, `BROKEN_PROMISE_MORALE` |
-| Practice intensity | `PRACTICE` |
+| Practice | `PRACTICE`, `PRACTICE_GROUP_GROWTH` |
 | Seeded school records | `RECORD_STATS` (`lo`, `hi`) |
 | Offseason plan growth | `DEV_PLAN_MULT` |
 | Spring game and camp | `SPRING_GROWTH`, `SPRING_STANDOUT`, `CAMP_GROWTH`, `CAMP_FOCUS_GROWTH`, `CAMP_FOCUS`, `BATTLE_GAP`, `BATTLE_BONUS` |

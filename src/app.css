@@ -463,7 +463,11 @@ button.skillrow:not(:disabled):hover { border-color: var(--blue); }
 .fitlist { display: flex; flex-wrap: wrap; gap: 6px; }
 .fitp { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 13px; }
 .fitp small { color: var(--muted); font-size: 11px; }
-.practice { display: grid; gap: 4px; margin: 6px 0; }
+.practice { display: flex; align-items: center; gap: 10px; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: var(--soft); }
+.groupgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0; }
+.groupbtn { display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+.groupbtn small { color: var(--muted); font-size: 11px; }
+.groupbtn.on { border-color: var(--blue); box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 35%, transparent); }
 .bulkscout { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 
 /* roster outlook */
